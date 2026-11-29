@@ -26,9 +26,20 @@ workflow, observation adapter, or an additional Dashboard wheel. The Campaign mu
 From an installed release, use the same viewer through its module entry point:
 
 ```bash
-python -m pip install atrex-aka-dashboard==0.3.0
+python -m pip install atrex-aka-dashboard==0.3.1
 python -m aka.dashboard /path/to/campaign --port 8765
 ```
+
+To watch several Campaigns, start the viewer against their common workspace, even while it is empty:
+
+```bash
+python -m aka.dashboard --logdir /path/to/runs
+```
+
+The sidebar lists immediate, visible Campaign directories containing `campaign.json`.
+New Campaigns appear on refresh. Select one to see its measurements and call details.
+Passing a Campaign root to `--logdir` opens that Campaign directly.
+Use the positional file argument to reopen a captured JSON snapshot.
 
 The Dashboard package installs matching `0.3.0` Framework and Light packages,
 including the observability modules, HTML and fonts. No Dashboard plugin,
@@ -36,7 +47,8 @@ including the observability modules, HTML and fonts. No Dashboard plugin,
 
 | Option | Default | Meaning |
 |---|---|---|
-| `source` | Required | Campaign root, or a previously captured dashboard JSON |
+| `--logdir DIR` | Alternative to `source` | Watch a Campaign directory or a workspace containing Campaigns |
+| `source` | Alternative to `--logdir` | Campaign root, or a previously captured dashboard JSON |
 | `--host` | `127.0.0.1` | Loopback only; other hosts are rejected |
 | `--port` | `8765` | HTTP port; `0` chooses a free port |
 | `--refresh-ms` | `5000` | Positive browser refresh interval in milliseconds |
@@ -75,7 +87,9 @@ keep it with the Campaign's other audit artifacts.
 Missing evidence remains unavailable; missing token usage is not zero. Review time is not GPU
 queue time. The viewer does not reinterpret an ordinary Episode stop as promotion or rejection.
 
-The HTTP API accepts read-only GET requests. Runtime/Agate detail filters support `kind`,
+The HTTP API accepts read-only GET requests. In workspace mode, get Campaign IDs from
+`GET /api/runs` and send the selected ID as the URL-encoded `run` query parameter on summary
+and detail requests. Each response describes one Campaign. Runtime/Agate detail filters support `kind`,
 `status`, `lineage`, and bounded `last` (1–500). Gateway details use a complete Gateway Record ID;
 Runtime details use the audited Runtime request ID. POST/PUT/PATCH/DELETE are rejected.
 

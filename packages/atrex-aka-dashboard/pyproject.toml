@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "atrex-aka-dashboard"
-version = "0.3.0"
+version = "0.3.1"
 description = "Optional read-only AKA optimization progress dashboard"
 requires-python = ">=3.10"
 dependencies = ["atrex-aka-framework==0.3.0", "atrex-aka-light==0.3.0"]

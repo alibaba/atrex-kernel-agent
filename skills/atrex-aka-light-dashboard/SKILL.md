@@ -13,9 +13,7 @@ credentials, GPU, mode, DSL or Agent backend.
 ## Open a local Dashboard
 
 1. Resolve `AKA_REPO`, the compatible AKA checkout, and `CAMPAIGN`, the requested top-level
-   directory containing `campaign.json`. Use paths already supplied in context. If the user gives
-   a runs directory, discover its Campaign roots and select the requested scope; do not pass the
-   parent directory or `lineages/tNNNN/agent-workspace` as a Campaign. Ask only for a path or scope
+   directory containing `campaign.json`. Use paths already supplied in context. For a runs directory, pass `--logdir "$RUNS"` to watch and switch among its immediate Campaigns. An Agent workspace is nested inside a Campaign. Ask only for a path or scope
    that remains ambiguous.
 2. Use the Python environment that can run the checkout's observability scripts. Read
    `observability/light_dashboard.py --help` before constructing the command. Existing AKA users
@@ -29,7 +27,7 @@ credentials, GPU, mode, DSL or Agent backend.
    "$AKA_PYTHON" "$AKA_REPO/observability/light_dashboard.py" "$CAMPAIGN" --port 0
    ```
 
-4. Verify the printed URL and `/api/summary` both return successfully. Check that `workspace`
+4. For a runs directory, verify `/api/runs` and request `/api/summary?run=<encoded-id>` with a listed ID. For a single positional source, verify the printed URL and `/api/summary`. Check that `workspace`
    matches the requested Campaign, `source_mode` is `live_observability`, and `captured_at` is
    recent. A successful HTML response alone does not verify data collection. Inspect one relevant
    populated view, such as Kernel history or a recent Runtime call, when present.
@@ -70,9 +68,7 @@ Preserve these distinctions:
 
 ## Scope
 
-The native server accepts one Campaign or one captured JSON. For several Campaigns, use separate
-instances/links unless the user requests a combined view. Keep each Campaign's identity and
-capture timestamp in a combined view; do not pool different operators or Shape identities.
+Use the Campaign sidebar to switch between runs in the same workspace. Each selection shows its own observations and capture timestamp.
 
 Run live observation in the Supervisor's environment so process/lock checks are meaningful. If
 AKA runs in a local VM, collect there; a copied Campaign on the host is not live process evidence.

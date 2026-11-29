@@ -267,6 +267,8 @@ def collect_snapshot(
                         call.get("gateway_record_id")
                     ),
                 }
+    manifest = read_json(workspace / "campaign.json", default={})
+    baseline = manifest.get("v0") if isinstance(manifest, dict) else None
     return {
         "schema": SNAPSHOT_SCHEMA,
         "schema_version": 1,
@@ -274,6 +276,7 @@ def collect_snapshot(
         "source_mode": source_mode,
         "refresh_ms": refresh_ms,
         "workspace": str(workspace),
+        "baseline_commit_id": baseline.get("kernel_commit_id") if isinstance(baseline, dict) else None,
         "lineages": lineages,
         "kernels": history_snapshot(workspace),
         "winners": best_snapshot(workspace),
@@ -316,16 +319,49 @@ def _load_captured_snapshot(path: Path) -> dict:
     return payload
 
 
+def _is_campaign(path: Path) -> bool:
+    manifest = path / "campaign.json"
+    return not path.is_symlink() and not manifest.is_symlink() and manifest.is_file()
+
+
+def _discover_campaigns(logdir: Path) -> dict[str, Path]:
+    """List Campaigns without traversing their contents."""
+    if _is_campaign(logdir):
+        return {"current": logdir}
+    return {
+        child.name: child for child in sorted(logdir.iterdir())
+        if not child.name.startswith(".") and _is_campaign(child)
+    }
+
+
+def _campaign_for_run(logdir: Path, run_id: str) -> Path:
+    """Resolve a single ID with the same rules as discovery, without a scan."""
+    if _is_campaign(logdir):
+        if run_id == "current":
+            return logdir
+    elif run_id and not run_id.startswith(".") and Path(run_id).name == run_id:
+        candidate = logdir / run_id
+        if _is_campaign(candidate):
+            return candidate
+    raise ValueError(f"Unknown run: {run_id}")
+
+
 def create_server(
-    source: Path, host: str, port: int, refresh_ms: int
+    source: Path, host: str, port: int, refresh_ms: int, *, logdir: bool = False
 ) -> LightDashboardServer:
     source = source.expanduser().resolve()
-    captured = _load_captured_snapshot(source) if source.is_file() else None
-    if captured is None and not source.is_dir():
-        raise ValueError(
-            f"Campaign workspace or dashboard snapshot does not exist: {source}"
-        )
-    workspace = source if captured is None else None
+    if logdir:
+        if not source.is_dir():
+            raise ValueError(f"Campaign log directory does not exist: {source}")
+        captured = None
+        workspace = None
+    else:
+        captured = _load_captured_snapshot(source) if source.is_file() else None
+        if captured is None and not source.is_dir():
+            raise ValueError(
+                f"Campaign workspace or dashboard snapshot does not exist: {source}"
+            )
+        workspace = source if captured is None else None
     page = (Path(__file__).parent / "static" / "light-dashboard.html").read_bytes()
     fonts = {
         f"/assets/{name}": files("aka.dashboard")
@@ -346,6 +382,35 @@ def create_server(
                 self._respond(200, fonts[path], "font/woff2")
                 return
             try:
+                if path == "/api/runs":
+                    if logdir:
+                        runs = _discover_campaigns(source)
+                    else:
+                        runs = {"current": source}
+                    self._json(
+                        200,
+                        {
+                            "runs": [
+                                {"id": run_id, "name": run_path.name}
+                                for run_id, run_path in runs.items()
+                            ],
+                            "refresh_ms": refresh_ms,
+                        },
+                    )
+                    return
+
+                selected_workspace = workspace
+                if path.startswith("/api/"):
+                    requested_run = _single(query, "run")
+                    if logdir:
+                        if requested_run is None:
+                            raise ValueError(
+                                "run is required for Campaign log directories"
+                            )
+                        selected_workspace = _campaign_for_run(source, requested_run)
+                    elif requested_run not in (None, "current"):
+                        raise ValueError(f"Unknown run: {requested_run}")
+
                 if path == "/api/summary":
                     if captured is not None:
                         payload = dict(captured)
@@ -356,13 +421,15 @@ def create_server(
                             section["calls"] = section.get("calls", [])[-50:]
                             payload[name] = section
                     else:
-                        payload = collect_snapshot(workspace, refresh_ms=refresh_ms)
+                        payload = collect_snapshot(
+                            selected_workspace, refresh_ms=refresh_ms
+                        )
                 elif path == "/api/lineages":
                     payload = (
                         captured["lineages"]
                         if captured is not None
                         else lineage_snapshot(
-                            workspace,
+                            selected_workspace,
                             lineages=tuple(dict.fromkeys(query.get("lineage", []))),
                             research_limit=_last(query),
                         )
@@ -372,7 +439,7 @@ def create_server(
                         captured["kernels"]
                         if captured is not None
                         else history_snapshot(
-                            workspace,
+                            selected_workspace,
                             lineages=tuple(dict.fromkeys(query.get("lineage", []))),
                             commits=tuple(dict.fromkeys(query.get("commit", []))),
                             last=_last(query),
@@ -382,7 +449,7 @@ def create_server(
                     payload = (
                         captured["winners"]
                         if captured is not None
-                        else best_snapshot(workspace)
+                        else best_snapshot(selected_workspace)
                     )
                 elif path == "/api/runtime-calls":
                     filters = _filters(query)
@@ -391,7 +458,7 @@ def create_server(
                             captured["runtime_calls"], filters
                         )
                     else:
-                        payload = runtime_snapshot(workspace, **filters)
+                        payload = runtime_snapshot(selected_workspace, **filters)
                 elif path == "/api/agate-calls":
                     filters = _filters(query)
                     if captured is not None:
@@ -399,7 +466,7 @@ def create_server(
                             captured["agate_calls"], filters
                         )
                     else:
-                        payload = agate_snapshot(workspace, **filters)
+                        payload = agate_snapshot(selected_workspace, **filters)
                 elif match := GATEWAY_ROUTE.fullmatch(path):
                     if captured is not None:
                         payload = captured.get("gateway_records", {}).get(
@@ -414,7 +481,9 @@ def create_server(
                             )
                             return
                     else:
-                        payload = gateway_evidence_snapshot(workspace, match.group(1))
+                        payload = gateway_evidence_snapshot(
+                            selected_workspace, match.group(1)
+                        )
                     payload = _with_agent_receipt(payload)
                 elif match := RUNTIME_REQUEST_ROUTE.fullmatch(path):
                     if captured is not None:
@@ -430,7 +499,9 @@ def create_server(
                             )
                             return
                     else:
-                        payload = _runtime_request_detail(workspace, match.group(1))
+                        payload = _runtime_request_detail(
+                            selected_workspace, match.group(1)
+                        )
                 else:
                     self._json(404, {"error": "Route not found", "path": path})
                     return
@@ -476,7 +547,15 @@ def create_server(
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "source", type=Path, help="Campaign root or captured dashboard JSON"
+        "source",
+        type=Path,
+        nargs="?",
+        help="Campaign root or captured dashboard JSON",
+    )
+    parser.add_argument(
+        "--logdir",
+        type=Path,
+        help="parent directory containing Campaign run directories",
     )
     parser.add_argument(
         "--capture",
@@ -494,6 +573,10 @@ def parse_args(argv=None):
 
 def main(argv=None) -> int:
     options = parse_args(argv)
+    if (options.source is None) == (options.logdir is None):
+        raise SystemExit("provide exactly one of SOURCE or --logdir PATH")
+    if options.capture is not None and options.logdir is not None:
+        raise SystemExit("--capture requires the positional Campaign source")
     if not 0 <= options.port <= 65535:
         raise SystemExit("--port must be between 0 and 65535")
     if options.refresh_ms <= 0:
@@ -509,7 +592,11 @@ def main(argv=None) -> int:
         return 0
     try:
         server = create_server(
-            options.source, options.host, options.port, options.refresh_ms
+            options.logdir or options.source,
+            options.host,
+            options.port,
+            options.refresh_ms,
+            logdir=options.logdir is not None,
         )
     except (OSError, ValueError) as exc:
         raise SystemExit(f"Cannot start AKA Light dashboard: {exc}") from exc

@@ -21,9 +21,7 @@ The default refresh interval is five seconds. Observability reads the local Camp
 it does not contact Agate or measure Kernels again. No new Agate credentials, GPU, mode, DSL or
 Atrex-Bench path is required for inspection.
 
-If only a parent directory is known, discover `campaign.json` within that bounded directory,
-not the entire home directory. Each containing directory is a Campaign; neither its parent nor
-an Agent workspace is a valid substitute.
+To watch a workspace, use `--logdir /path/to/runs`. Each visible immediate child with a Campaign manifest appears in the sidebar, including Campaigns created after startup.
 
 ## Background startup and verification
 
@@ -64,7 +62,8 @@ process started for this task after confirming its identity.
 
 | Option | Default | Meaning |
 |---|---|---|
-| Positional `source` | Required | Local Campaign root or captured Dashboard JSON |
+| `--logdir DIR` | Alternative to `source` | Watch a workspace or a single Campaign directory |
+| Positional `source` | Alternative to `--logdir` | Local Campaign root or captured Dashboard JSON |
 | `--host` | `127.0.0.1` | Loopback only |
 | `--port` | `8765` | HTTP port; `0` allocates a free port |
 | `--refresh-ms` | `5000` | Positive browser refresh interval in milliseconds |
@@ -109,6 +108,4 @@ Call filters accept `kind`, `status`, `lineage` and `last`. Status is
 Campaign-wide. Captured mode can filter only retained details. A 404 for an uncaptured detail
 does not imply lost evidence in the original Campaign.
 
-For multiple Campaigns, default to separate instances and links. If a combined page is requested,
-keep using the same observability snapshots, preserve Campaign identities and capture times, and
-do not reparse logs, combine Shape identities across operators or redefine token accounting.
+In workspace mode, get IDs from `/api/runs` and include `run=<encoded-id>` in each data request. Switching the sidebar selects that Campaign for every panel.
