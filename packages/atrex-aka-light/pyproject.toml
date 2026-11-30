@@ -9,7 +9,7 @@ description = "AKA Light persistent-session kernel optimization"
 requires-python = ">=3.10"
 dependencies = [
     "atrex-aka-framework==0.3.0",
-    "atrex-gateway-client>=0.14.30,<0.15",
+    "atrex-gateway-client>=0.14.33,<0.15",
 ]
 
 [project.entry-points."aka.commands"]

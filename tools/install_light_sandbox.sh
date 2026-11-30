@@ -43,9 +43,9 @@ if match is None:
 release = tuple(int(component) for component in match.group("release").split("."))
 release += (0,) * (3 - len(release))
 stable = not match.group("suffix") or match.group("suffix").startswith(".post")
-if release < (0, 14, 30) or (release == (0, 14, 30) and not stable):
+if release < (0, 14, 33) or (release == (0, 14, 33) and not stable):
     raise SystemExit(
-        "deployment version contract requires agate_client>=0.14.30; "
+        "deployment version contract requires agate_client>=0.14.33; "
         f"configured {values[0]}"
     )
 print("\t".join(values))

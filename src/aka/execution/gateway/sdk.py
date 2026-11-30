@@ -45,6 +45,26 @@ def _agate_configuration(environment=None):
         )
     return value
 
+def _select_profile_name(explicit_profile, environment):
+    """Return the trimmed profile name, rejecting explicit whitespace-only values."""
+    for raw in (
+        explicit_profile,
+        environment.get("ATREX_SANDBOX_PROFILE"),
+        environment.get("AGATE_PROFILE"),
+    ):
+        if raw is None or raw == "":
+            continue
+        if not isinstance(raw, str):
+            raise GatewayConfigurationError("Agate gateway profile must be a string.")
+        trimmed = raw.strip()
+        if not trimmed:
+            raise GatewayConfigurationError(
+                "Agate gateway profile must be non-empty when configured."
+            )
+        return trimmed
+    return ""
+
+
 def _resolve_profile_connection(profile, config):
     """Resolve built-in or named Agate profiles, preserving environment identity headers."""
     profile_name = (profile or "").strip()
@@ -74,7 +94,7 @@ def _load_sdk_client(
     authority_profile=None,
 ):
     """Construct the public Agate SDK client without exposing credentials."""
-    minimum_agate_version = "0.14.30"
+    minimum_agate_version = "0.14.33"
     try:
         from aka.agent.preflight import (
             MINIMUM_AGATE_VERSION,
@@ -111,12 +131,7 @@ def _load_sdk_client(
     config = _agate_configuration(environment)
     explicit_url = authority_url or getattr(args, "url", None)
     explicit_profile = authority_profile or getattr(args, "gateway_profile", None)
-    profile_name = (
-        explicit_profile
-        or environment.get("ATREX_SANDBOX_PROFILE")
-        or environment.get("AGATE_PROFILE")
-        or ""
-    )
+    profile_name = _select_profile_name(explicit_profile, environment)
     environment_id = ""
     route_label = ""
     resolved_conn = None
@@ -192,7 +207,15 @@ def _load_sdk_client(
     if environment_id or route_label:
         client_kwargs["environment_id"] = environment_id
         client_kwargs["route_label"] = route_label
-    client = LightAgateClient(url.rstrip("/"), **client_kwargs)
+    try:
+        client = LightAgateClient(url.rstrip("/"), **client_kwargs)
+    except TypeError as error:
+        if environment_id or route_label:
+            raise GatewayConfigurationError(
+                f"Installed atrex-gateway-client does not support environment identity headers; "
+                f"upgrade to atrex-gateway-client>={minimum_agate_version}."
+            ) from error
+        raise
     return client, url.rstrip("/"), GatewayError, TransportError
 
 def _sdk_error_process(error, *, stage):
@@ -221,7 +244,7 @@ def route(endpoint="", profile="", environment=None):
     config = _agate_configuration(env)
     if endpoint:
         return endpoint
-    prof = profile or env.get("ATREX_SANDBOX_PROFILE") or env.get("AGATE_PROFILE") or ""
+    prof = _select_profile_name(profile, env)
     if prof:
         resolved = _resolve_profile_connection(prof, config)
         if resolved is not None:

@@ -6,7 +6,7 @@ import json
 import re
 import sys
 
-MINIMUM_AGATE_VERSION = "0.14.30"
+MINIMUM_AGATE_VERSION = "0.14.33"
 _RELEASE_VERSION = re.compile(
     r"^(?P<release>\d+(?:\.\d+)+)"
     r"(?P<suffix>(?:(?:a|b|rc)\d+|\.dev\d+|\.post\d+)?)"
