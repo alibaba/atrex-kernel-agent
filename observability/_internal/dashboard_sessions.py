@@ -23,6 +23,7 @@ _CURSOR_EVENT_IDS = 32
 _INDEX_LIMIT = 32
 _NATIVE_INDEXES: OrderedDict[str, dict[str, Any]] = OrderedDict()
 _NATIVE_INDEX_LOCK = threading.Lock()
+_STATUS_TAIL_BYTES = 64 * 1024
 
 
 class CursorExpired(ValueError):
@@ -149,6 +150,44 @@ def _scope_fields(relative: str) -> dict[str, str | int]:
     return fields
 
 
+def _conversation_status(path: Path) -> str:
+    """Find the terminal record with a bounded tail read and no-follow open."""
+    try:
+        descriptor, info = _open_stream(path)
+    except (KeyError, OSError):
+        return "unknown"
+
+    try:
+        start = max(0, info.st_size - _STATUS_TAIL_BYTES)
+        try:
+            tail = os.pread(descriptor, info.st_size - start, start)
+        except OSError:
+            return "unknown"
+        if start:
+            # The first line may start before the bounded window.
+            boundary = tail.find(b"\n")
+            if boundary < 0:
+                return "unknown"
+            tail = tail[boundary + 1:]
+        # The producer terminates records with newlines; ignore a partial tail row.
+        lines = tail.split(b"\n")[:-1]
+        for line in reversed(lines):
+            try:
+                record = json.loads(line)
+            except (UnicodeError, json.JSONDecodeError):
+                continue
+            if isinstance(record, dict) and record.get("type") == "session_end":
+                candidate = record.get("state")
+                if isinstance(candidate, str) and candidate in {
+                    "completed", "failed", "timed_out", "interrupted"
+                }:
+                    return candidate
+                return "unknown"
+        return "unknown"
+    finally:
+        os.close(descriptor)
+
+
 def list_sessions(workspace: str | os.PathLike[str]) -> list[dict[str, str | int]]:
     """Return managed Light Session summaries without exposing capture bodies."""
     root = _campaign_root(Path(workspace))
@@ -168,33 +207,19 @@ def list_sessions(workspace: str | os.PathLike[str]) -> list[dict[str, str | int
         }:
             status = state
         else:
-            terminal = False
-            try:
-                with (directory / "conversation.jsonl").open(encoding="utf-8") as stream:
-                    for line in stream:
-                        if not line.endswith("\n"):
-                            break
-                        try:
-                            record = json.loads(line)
-                        except json.JSONDecodeError:
-                            continue
-                        if isinstance(record, dict) and record.get("type") == "session_end":
-                            terminal = True
-                            candidate = record.get("state")
-                            status = candidate if isinstance(candidate, str) and candidate in {
-                                "completed", "failed", "timed_out", "interrupted"
-                            } else "unknown"
-                            break
-            except (OSError, UnicodeError):
-                pass
-            if not terminal:
-                status = "unknown"
+            status = _conversation_status(directory / "conversation.jsonl")
         sessions.append((
             directory / "conversation.jsonl",
             {"id": session_id, "label": _label(relative), "status": status,
              **_scope_fields(relative)},
         ))
-    sessions.sort(key=lambda row: row[0].stat().st_mtime_ns, reverse=True)
+    def modified_at(row: tuple[Path, dict[str, str | int]]) -> int:
+        try:
+            return row[0].stat(follow_symlinks=False).st_mtime_ns
+        except OSError:
+            return 0
+
+    sessions.sort(key=modified_at, reverse=True)
     return [row for _path, row in sessions]
 
 

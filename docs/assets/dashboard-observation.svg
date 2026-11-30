@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1120" role="img" aria-labelledby="title desc">
+  <title id="title">AKA Light Dashboard observation architecture</title>
+  <desc id="desc">Browser and platform clients make read-only GET requests to light_dashboard.py. Session requests are served by dashboard_sessions.py from retained Campaign sessions and optional sibling .atrex-session-traces data. The latest page is the default, after=start backfills from the beginning, and next_cursor resumes paging. An expired cursor returns HTTP 409 cursor_expired and clients reload without a cursor. Artifact requests are served by dashboard_artifacts.py from the Campaign Measurement Store and return evaluation JSON or reconstructed source ZIP. Missing snapshot data returns HTTP 409 not_captured, missing artifacts return HTTP 404 not_found, and unavailable retained source returns HTTP 409 artifact_unavailable.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto">
+      <path d="M1 1 L11 6 L1 11 Z" fill="#52627a"/>
+    </marker>
+    <style>
+      text { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #172b4d; }
+      .title { font-size: 34px; font-weight: 700; }
+      .subtitle { font-size: 18px; fill: #52627a; }
+      .heading { font-size: 24px; font-weight: 700; }
+      .label { font-size: 19px; font-weight: 650; }
+      .body { font-size: 17px; }
+      .small { font-size: 15px; }
+      .muted { fill: #52627a; }
+      .client { fill: #f2f7ff; stroke: #4976b8; }
+      .server { fill: #eaf2ff; stroke: #4976b8; }
+      .session { fill: #edf9f5; stroke: #39846b; }
+      .artifact { fill: #fff6e8; stroke: #b67a1d; }
+      .storage { fill: #f7f8fa; stroke: #758196; }
+      .success { fill: #e8f6ed; stroke: #39846b; }
+      .error { fill: #fff0ef; stroke: #bb514a; }
+      .card { stroke-width: 2; rx: 16; }
+      .edge { fill: none; stroke: #52627a; stroke-width: 3; marker-end: url(#arrow); }
+      .edge-dash { fill: none; stroke: #758196; stroke-width: 2.5; stroke-dasharray: 8 7; marker-end: url(#arrow); }
+      .pill { fill: #fff; stroke: #bbc5d2; stroke-width: 1.5; rx: 10; }
+    </style>
+  </defs>
+  <rect width="1600" height="1120" fill="#fff"/>
+  <text x="64" y="62" class="title">AKA Light Dashboard observation flow</text>
+  <text x="64" y="95" class="subtitle">Read-only HTTP GETs connect clients to Campaign evidence; sessions and artifacts use separate readers.</text>
+
+  <rect x="64" y="128" width="310" height="124" class="card client"/>
+  <text x="90" y="167" class="heading">Browser</text>
+  <text x="90" y="199" class="body">Dashboard UI</text>
+  <text x="90" y="227" class="small muted">Same read-only resources</text>
+
+  <rect x="64" y="288" width="410" height="124" class="card client"/>
+  <text x="90" y="327" class="heading">Platform client</text>
+  <text x="90" y="359" class="body">Authenticated Sandbox forwarding</text>
+  <text x="90" y="387" class="small muted">No session upload or Agent hook</text>
+
+  <path d="M374 190 H570 V275 H700" class="edge"/>
+  <path d="M474 350 H610 V360 H700" class="edge"/>
+  <text x="500" y="175" class="small muted">HTTP GET</text>
+  <text x="500" y="340" class="small muted">HTTP GET</text>
+
+  <rect x="700" y="270" width="500" height="124" class="card server"/>
+  <text x="748" y="311" class="heading">light_dashboard.py</text>
+  <text x="748" y="343" class="body">HTTP routes, Campaign selection, JSON envelopes</text>
+  <text x="748" y="371" class="small muted">Serves read-only observations</text>
+
+  <path d="M900 394 V433 H420 V462" class="edge"/>
+  <path d="M900 433 H1180 V462" class="edge"/>
+
+  <rect x="64" y="462" width="710" height="570" class="card session"/>
+  <text x="94" y="505" class="heading">Session events</text>
+  <rect x="96" y="530" width="646" height="94" class="card session"/>
+  <text x="122" y="568" class="label">dashboard_sessions.py</text>
+  <text x="122" y="599" class="body">GET /api/sessions and /api/sessions/{id}/events</text>
+
+  <rect x="96" y="645" width="646" height="160" class="card storage"/>
+  <text x="122" y="680" class="label">Session sources</text>
+  <text x="122" y="711" class="body">Campaign: segments, lineages, measurement captures</text>
+  <text x="122" y="742" class="body">Optional sibling: .atrex-session-traces/{workspace}</text>
+  <text x="122" y="775" class="small muted">The sibling trace archive is discovered from scoped workspaces.</text>
+  <path d="M419 624 V645" class="edge"/>
+
+  <rect x="96" y="826" width="646" height="206" class="card session"/>
+  <text x="122" y="858" class="label">Page and resume sequence</text>
+  <rect x="112" y="870" width="260" height="45" class="pill"/>
+  <text x="132" y="899" class="small">Default request: latest page</text>
+  <rect x="432" y="870" width="276" height="45" class="pill"/>
+  <text x="450" y="899" class="small">after=start: backfill from start</text>
+  <rect x="112" y="944" width="242" height="50" class="pill"/>
+  <text x="130" y="975" class="small">next_cursor: resume</text>
+  <rect x="390" y="944" width="145" height="50" class="pill"/>
+  <text x="401" y="964" class="small">HTTP 409</text>
+  <text x="401" y="984" class="small">cursor_expired</text>
+  <rect x="555" y="944" width="163" height="50" class="pill"/>
+  <text x="565" y="965" class="small">reload first page</text>
+  <text x="565" y="984" class="small">without cursor</text>
+  <path d="M242 915 V944" class="edge"/>
+  <path d="M570 915 V930 H332 V944" class="edge"/>
+  <path d="M354 969 H390" class="edge"/>
+  <path d="M535 969 H555" class="edge"/>
+  <text x="122" y="1018" class="small muted">If has_more is true, drain pending pages before polling.</text>
+  <path d="M419 805 V826" class="edge"/>
+
+  <rect x="826" y="462" width="710" height="570" class="card artifact"/>
+  <text x="856" y="505" class="heading">Evaluation and source artifacts</text>
+  <rect x="858" y="530" width="646" height="94" class="card artifact"/>
+  <text x="884" y="568" class="label">dashboard_artifacts.py</text>
+  <text x="884" y="599" class="body">GET /api/artifacts and /api/artifacts/{id}</text>
+
+  <rect x="858" y="645" width="646" height="120" class="card storage"/>
+  <text x="884" y="680" class="label">Campaign Measurement Store</text>
+  <text x="884" y="711" class="body">Lists stable IDs; joins evaluation identity to commit</text>
+  <text x="884" y="742" class="small muted">Evaluation JSON · safely reconstructed evaluated source ZIP</text>
+  <path d="M1181 624 V645" class="edge"/>
+
+  <rect x="858" y="786" width="646" height="214" class="card success"/>
+  <text x="884" y="822" class="label">Download outcomes</text>
+  <text x="884" y="854" class="body">200 success: evaluation JSON or source ZIP</text>
+  <text x="884" y="886" class="body">404 not_found: unknown or missing artifact ID</text>
+  <text x="884" y="918" class="body">409 not_captured: JSON snapshot lacks Campaign files</text>
+  <text x="884" y="950" class="body">409 artifact_unavailable: retained source cannot be reconstructed</text>
+  <path d="M1181 765 V786" class="edge"/>
+
+  <text x="64" y="1080" class="small muted">All resources are read-only. Session event text is privacy-filtered; artifact downloads remain Campaign data.</text>
+</svg>

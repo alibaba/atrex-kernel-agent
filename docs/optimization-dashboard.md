@@ -10,6 +10,8 @@ including a Vector Add example, background startup, verification and captured sn
 [Chinese](../skills/atrex-aka-light-dashboard/references/local-dashboard.md) and
 [English](../skills/atrex-aka-light-dashboard/references/local-dashboard.en.md).
 
+![Read-only Dashboard observation flow from browser or platform through the HTTP server to Campaign session and measurement data.](assets/dashboard-observation.svg)
+
 ## Run locally
 
 Use the merged AKA checkout and the Python environment used by Light:

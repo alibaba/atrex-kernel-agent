@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import logging
 import re
 import sys
 from http.server import BaseHTTPRequestHandler
@@ -481,11 +482,18 @@ def create_server(
                         limit = int(_single(query, "limit") or 100)
                         if not 1 <= limit <= 500:
                             raise ValueError("limit must be between 1 and 500")
-                        payload = session_events(selected_workspace, session_match[1],
-                                                 after=_single(query, "after"), limit=limit)
+                        after = _single(query, "after")
+                        try:
+                            payload = session_events(selected_workspace, session_match[1], after=after, limit=limit)
+                        except KeyError:
+                            self._observation_not_found()
+                            return
                     elif artifact_match:
                         try:
                             data, media_type, name = read_artifact(selected_workspace, artifact_match[1])
+                        except KeyError:
+                            self._observation_not_found()
+                            return
                         except ValueError as exc:
                             self._json(409, {"code": "artifact_unavailable", "error": str(exc)})
                             return
@@ -597,13 +605,17 @@ def create_server(
             except CursorExpired:
                 self._json(409, {"code": "cursor_expired", "error": "Reload the session without a cursor"})
             except KeyError:
-                self._json(404, {"code": "not_found", "error": "Observation not found in this Campaign"})
+                logging.getLogger(__name__).exception("Unexpected key in Dashboard observation")
+                self._json(500, {"code": "internal_error", "error": "Dashboard could not read the observation"})
             except ValueError as exc:
                 self._json(400, {"error": str(exc), "code": "invalid_request"})
             except (OSError, json.JSONDecodeError) as exc:
                 self._json(
                     503, {"error": str(exc), "code": "campaign_temporarily_unavailable"}
                 )
+
+        def _observation_not_found(self):
+            self._json(404, {"code": "not_found", "error": "Observation not found in this Campaign"})
 
         def do_POST(self):
             self._json(405, {"error": "AKA Light dashboard is read-only"})
