@@ -20,8 +20,7 @@ test -f "$CAMPAIGN/campaign.json"
 默认每 5 秒刷新。数据由可观测性工具直接读取本地 Campaign，不调用 Agate，也不重新测量 Kernel。
 这里不需要重新询问 Agate AK/SK、卡型、模式、DSL 或 Atrex-Bench 路径。
 
-若已知一个父目录但不清楚 Campaign 路径，可在该目录有限范围内查找 `campaign.json`；不要扫描整个用户主目录。
-每个包含该文件的目录是一个独立 Campaign，不能把父目录或 Agent 工作区当成 Campaign。
+用 `--logdir /path/to/runs` 打开工作区。从左侧列表选择 Campaign。启动后新建的 Campaign 也会在刷新时出现。
 
 ## 后台启动与验证
 
@@ -60,7 +59,8 @@ HTTP 进程，不应停止 Campaign。只操作本次启动并确认身份的进
 
 | 参数 | 默认值 | 含义 |
 |---|---|---|
-| 位置参数 `source` | 必填 | 本地 Campaign 根目录，或已采集的 Dashboard JSON |
+| `--logdir DIR` | 与 `source` 二选一 | 工作区或单个 Campaign 目录 |
+| 位置参数 `source` | 与 `--logdir` 二选一 | 本地 Campaign 根目录，或已采集的 Dashboard JSON |
 | `--host` | `127.0.0.1` | 仅允许本机回环地址 |
 | `--port` | `8765` | HTTP 端口；`0` 自动分配可用端口 |
 | `--refresh-ms` | `5000` | 正整数，浏览器刷新间隔，单位毫秒 |
@@ -102,5 +102,4 @@ Kernel/Research 列表也遵循各工具的默认范围，不能声称包含所�
 `last` 为 1–500。筛选只改变明细，调用汇总仍是整个 Campaign。快照模式只能筛选已经捕获的明细；
 请求未被捕获的详情会返回 404，不代表原始 Campaign 丢失了证据。
 
-多 Campaign 默认分别启动页面并返回链接。若要求合并页面，继续使用同一套可观测性快照作为数据输入，
-保留每个 Campaign 的标识和采集时间；不要重新解析日志、合并不同算子的 Shape 或重新计算 token 口径。
+工作区模式通过 `/api/runs` 获取 ID，在数据请求中携带 `run=<URL 编码后的 ID>`。侧栏切换后，各面板均显示所选 Campaign 的数据。
