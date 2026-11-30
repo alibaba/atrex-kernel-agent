@@ -11,7 +11,7 @@ import sys
 from http.server import BaseHTTPRequestHandler
 from importlib.resources import files
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 SOURCE_ROOT = REPOSITORY_ROOT / "src"
@@ -26,6 +26,10 @@ from observability._internal.common import (
     read_json,
     runtime_audit_paths,
 )
+from observability._internal.dashboard_artifacts import list_artifacts, read_artifact
+from observability._internal.dashboard_sessions import CursorExpired, list_sessions, session_events
+from observability._internal.runtime_state import snapshot as runtime_state
+from observability._internal.token_usage import snapshot as token_state
 from observability.export_light_gateway_record import (
     snapshot as gateway_evidence_snapshot,
 )
@@ -38,6 +42,8 @@ from observability.light_runtime_calls import snapshot as runtime_snapshot
 STATUSES = frozenset({"succeeded", "failed", "pending", "unknown"})
 GATEWAY_ROUTE = re.compile(r"/api/gateway-records/(gateway-[a-f0-9]{32})")
 RUNTIME_REQUEST_ROUTE = re.compile(r"/api/runtime-requests/([a-f0-9]{32})")
+SESSION_EVENTS_ROUTE = re.compile(r"/api/sessions/([A-Za-z0-9_.:-]+)/events")
+ARTIFACT_ROUTE = re.compile(r"/api/artifacts/([A-Za-z0-9_.:-]+)")
 SNAPSHOT_SCHEMA = "atrex.light.dashboard-snapshot.v1"
 
 
@@ -130,7 +136,7 @@ def _agate_phase(call: dict) -> str:
     return raw
 
 
-def _annotate_current_work(lineages: dict, agate_calls: dict) -> None:
+def _pending_by_request(agate_calls: dict) -> dict:
     active_by_request: dict[str, dict] = {}
     for call in agate_calls.get("calls", []):
         if call.get("status") != "pending":
@@ -138,45 +144,99 @@ def _annotate_current_work(lineages: dict, agate_calls: dict) -> None:
         for request_id in call.get("runtime_request_ids") or ():
             active_by_request[request_id] = call
 
+    return active_by_request
+
+
+def _current_work(runtime: dict, active_by_request: dict) -> dict:
+    supervisor = runtime.get("supervisor_activity") or {}
+    session = next(iter(runtime.get("active_sessions") or ()), {})
+    if runtime.get("writer_active") is False:
+        # An interrupted writer can leave a running request or capture on disk.
+        supervisor, session = {}, {}
+    request_id = supervisor.get("runtime_request_id")
+    agate = active_by_request.get(request_id)
+    if agate is not None:
+        return {
+            "layer": "agate",
+            "operation": agate.get("kind") or agate.get("operation"),
+            "state": _agate_phase(agate),
+            "elapsed_seconds": agate.get("pending_age_seconds")
+            or agate.get("total_seconds"),
+            "agate_job_id": agate.get("agate_job_id"),
+            "gateway_record_id": agate.get("gateway_record_id"),
+            "runtime_request_id": request_id,
+        }
+    elif supervisor.get("active") is True and supervisor.get("state") == "running":
+        return {
+            "layer": "runtime",
+            "operation": supervisor.get("operation"),
+            "state": supervisor.get("state"),
+            "elapsed_seconds": supervisor.get("elapsed_seconds"),
+            "runtime_request_id": request_id,
+        }
+    elif session.get("state") == "running":
+        return {
+            "layer": "agent",
+            "operation": session.get("tool") or session.get("phase"),
+            "state": session.get("phase"),
+            "elapsed_seconds": session.get("phase_seconds"),
+        }
+    else:
+        return {
+            "layer": "lineage",
+            "operation": runtime.get("phase") or runtime.get("liveness"),
+            "state": runtime.get("liveness"),
+            "elapsed_seconds": runtime.get("stagnation_seconds"),
+        }
+
+
+def _annotate_current_work(lineages: dict, agate_calls: dict) -> None:
+    pending = _pending_by_request(agate_calls)
     for lineage in lineages.get("lineages", []):
         runtime = lineage.get("runtime") or {}
-        supervisor = runtime.get("supervisor_activity") or {}
-        session = next(iter(runtime.get("active_sessions") or ()), {})
-        request_id = supervisor.get("runtime_request_id")
-        agate = active_by_request.get(request_id)
-        if agate is not None:
-            runtime["current_work"] = {
-                "layer": "agate",
-                "operation": agate.get("kind") or agate.get("operation"),
-                "state": _agate_phase(agate),
-                "elapsed_seconds": agate.get("pending_age_seconds")
-                or agate.get("total_seconds"),
-                "agate_job_id": agate.get("agate_job_id"),
-                "gateway_record_id": agate.get("gateway_record_id"),
-                "runtime_request_id": request_id,
-            }
-        elif supervisor.get("active") is True and supervisor.get("state") == "running":
-            runtime["current_work"] = {
-                "layer": "runtime",
-                "operation": supervisor.get("operation"),
-                "state": supervisor.get("state"),
-                "elapsed_seconds": supervisor.get("elapsed_seconds"),
-                "runtime_request_id": request_id,
-            }
-        elif session.get("state") == "running":
-            runtime["current_work"] = {
-                "layer": "agent",
-                "operation": session.get("tool") or session.get("phase"),
-                "state": session.get("phase"),
-                "elapsed_seconds": session.get("phase_seconds"),
-            }
-        else:
-            runtime["current_work"] = {
-                "layer": "lineage",
-                "operation": runtime.get("phase") or runtime.get("liveness"),
-                "state": runtime.get("liveness"),
-                "elapsed_seconds": runtime.get("stagnation_seconds"),
-            }
+        runtime["current_work"] = _current_work(runtime, pending)
+
+
+def _progress(workspace: Path) -> dict:
+    runtime = runtime_state(workspace)
+    tokens = token_state(workspace)
+    scheduler = runtime.get("scheduler_checkpoint") or {}
+    scopes = runtime["scopes"]
+    rows = [row for row in scopes if row.get("trajectory") is not None] or scopes
+    pending = _pending_by_request(agate_snapshot(workspace, statuses=("pending",)))
+    lineages = []
+    for row in rows:
+        episodes = [
+            {key: episode.get(key) for key in (
+                "episode", "status", "category", "agent_head_commit_id",
+            )}
+            for episode in row["episodes"]
+        ]
+        lineages.append({
+            "id": row["scope"],
+            "runtime": {key: row[key] for key in (
+                "phase", "writer_active", "segment_status", "state_inconsistent",
+                "liveness", "current_episode", "completed_episodes", "latest_activity_at",
+                "stagnation_seconds",
+            )} | {"current_work": _current_work(row, pending)},
+            "episodes": episodes,
+        })
+    return {
+        "observed_at": runtime["observed_at"],
+        "lineages": lineages,
+        "usage": tokens["all_paths_totals"],
+        "token_budget": scheduler.get("token_budget"),
+        "milestones": [{
+            "id": row["checkpoint_id"], "lineage": row["scope"],
+            "event": row["event"], "at": row["occurred_at"],
+            "kernel_commit_id": row["identity"].get("kernel_commit_id"),
+            "gateway_record_id": row["identity"].get("gateway_record_id"),
+            "usage": row["usage"],
+        } for row in tokens["token_checkpoints"]],
+        "stop_reason": scheduler.get("stop_reason"),
+        # Eligibility requires engine preparation, which a read-only viewer cannot perform.
+        "recovery_status": "writer_active" if any(row["writer_active"] for row in scopes) else "unknown",
+    }
 
 
 def _runtime_request_detail(workspace: Path, request_id: str) -> dict:
@@ -411,6 +471,34 @@ def create_server(
                     elif requested_run not in (None, "current"):
                         raise ValueError(f"Unknown run: {requested_run}")
 
+                session_match = SESSION_EVENTS_ROUTE.fullmatch(path)
+                artifact_match = ARTIFACT_ROUTE.fullmatch(path)
+                if path in {"/api/progress", "/api/sessions", "/api/artifacts"} or session_match or artifact_match:
+                    if captured is not None:
+                        self._json(409, {"code": "not_captured", "error": "This observation requires the Campaign directory"})
+                        return
+                    if session_match:
+                        limit = int(_single(query, "limit") or 100)
+                        if not 1 <= limit <= 500:
+                            raise ValueError("limit must be between 1 and 500")
+                        payload = session_events(selected_workspace, session_match[1],
+                                                 after=_single(query, "after"), limit=limit)
+                    elif artifact_match:
+                        try:
+                            data, media_type, name = read_artifact(selected_workspace, artifact_match[1])
+                        except ValueError as exc:
+                            self._json(409, {"code": "artifact_unavailable", "error": str(exc)})
+                            return
+                        self._respond(200, data, media_type, filename=name)
+                        return
+                    elif path == "/api/progress":
+                        payload = _progress(selected_workspace)
+                    elif path == "/api/sessions":
+                        payload = {"sessions": list_sessions(selected_workspace)}
+                    else:
+                        payload = {"artifacts": list_artifacts(selected_workspace)}
+                    self._json(200, {"schema_version": 1, "run": requested_run or "current", **payload})
+                    return
                 if path == "/api/summary":
                     if captured is not None:
                         payload = dict(captured)
@@ -506,6 +594,10 @@ def create_server(
                     self._json(404, {"error": "Route not found", "path": path})
                     return
                 self._json(200, payload)
+            except CursorExpired:
+                self._json(409, {"code": "cursor_expired", "error": "Reload the session without a cursor"})
+            except KeyError:
+                self._json(404, {"code": "not_found", "error": "Observation not found in this Campaign"})
             except ValueError as exc:
                 self._json(400, {"error": str(exc), "code": "invalid_request"})
             except (OSError, json.JSONDecodeError) as exc:
@@ -525,10 +617,12 @@ def create_server(
                 "application/json; charset=utf-8",
             )
 
-        def _respond(self, status: int, payload: bytes, content_type: str):
+        def _respond(self, status: int, payload: bytes, content_type: str, *, filename: str | None = None):
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(payload)))
+            if filename:
+                self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(filename, safe=""))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header(

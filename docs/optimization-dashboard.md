@@ -26,7 +26,7 @@ workflow, observation adapter, or an additional Dashboard wheel. The Campaign mu
 From an installed release, use the same viewer through its module entry point:
 
 ```bash
-python -m pip install atrex-aka-dashboard==0.3.1
+python -m pip install atrex-aka-dashboard==0.3.2
 python -m aka.dashboard /path/to/campaign --port 8765
 ```
 
@@ -97,3 +97,71 @@ Runtime details use the audited Runtime request ID. POST/PUT/PATCH/DELETE are re
 
 See [中文工具手册](../observability/USAGE.md), [English tool guide](../observability/USAGE.en.md),
 and the [observability Skill](../skills/atrex-aka-light-observability/SKILL.md).
+
+## Platform observation API
+
+Dashboard 0.3.2 adds the Sessions tab and platform observations. Start the viewer alongside the Campaign. A platform can forward the loopback HTTP
+port through its authenticated Sandbox connection. The browser and platform clients
+use the same read-only resources. Neither needs a session upload or an Agent hook.
+
+| GET resource | Returned evidence |
+|---|---|
+| `/api/runs` | Discovered Campaign IDs and suggested refresh interval |
+| `/api/progress` | Observation time, current work and elapsed seconds for each lineage, recorded Episodes, token totals and milestone receipts |
+| `/api/sessions` | Session IDs for the selected Campaign, including retained sessions |
+| `/api/sessions/{id}/events` | Visible assistant messages, tool activity and lifecycle events, in order |
+| `/api/artifacts` | Available source and measurement artifacts with stable IDs and evaluation identity |
+| `/api/artifacts/{id}` | Download the selected artifact |
+| `/api/summary`, `/api/kernels`, `/api/winners` | Baseline commit, measured candidates and accepted results, including shape-level winners |
+| `/api/lineages`, `/api/runtime-calls`, `/api/agate-calls` | Research activity, Runtime requests and GPU execution attempts |
+| `/api/runtime-requests/{id}`, `/api/gateway-records/{id}` | Detailed execution evidence for a recorded request or Gateway operation, including raw diagnostics |
+
+For example, a client can discover a Campaign and start following its session:
+
+```bash
+base=http://127.0.0.1:8765
+curl -fsS "$base/api/runs"
+run=my-campaign                    # id returned by /api/runs
+curl -fsSG "$base/api/progress" --data-urlencode "run=$run"
+curl -fsSG "$base/api/sessions" --data-urlencode "run=$run"
+session=SESSION_ID                 # id returned by /api/sessions
+curl -fsSG "$base/api/sessions/$session/events" --data-urlencode "run=$run" --data limit=100
+```
+
+The first events page returns the latest visible events (default 100, maximum 500).
+To backfill the entire retained session, request the first page with `after=start`.
+Pass its opaque `next_cursor` as `after` on the next request. Drain pending pages
+when `has_more` is true, then poll using the advertised refresh interval.
+Keep a cursor per Campaign and session. On HTTP 409 `cursor_expired`, replace the
+displayed window with a fresh first page. A partial final record becomes visible
+once its writer completes it. The feed omits private reasoning, system prompts
+and raw tool payloads. Treat visible assistant text and downloadable source as
+Campaign data when granting access.
+
+Reconcile retained Episodes by lineage and Episode number, token milestones by
+lineage and checkpoint ID, and measurements by Gateway Record and commit. The
+progress response is an observation at a point in time. Polling can miss transient
+activity between two observations. A milestone's cumulative token receipt already
+includes earlier work. Use the total together with its measurement quality
+(`exact`, `estimated`, `partial` or `unavailable`). Missing counters and unknown
+stop reasons are JSON null. An active Campaign writer blocks recovery while it
+holds the lease. An idle writer leaves recovery eligibility unknown until the
+engine checks it. Read requests never run preparation.
+
+For a measured candidate, join the evaluation and source entries in
+`artifacts[]` by `evaluation_id` and `kernel_commit_id`. Download the evaluation
+ID for JSON containing `evaluation_status`, `correctness` and `performance`;
+download the source ID for a ZIP of the evaluated Git revision. Compare that
+commit with `baseline_commit_id` in the summary or an accepted commit from
+`/api/winners`. Failed measurements may also have source. Use passing results
+and matching shapes and measurement conditions when comparing latency.
+To explain a pending or failed stage, take the `runtime_request_id` or
+`gateway_record_id` from its work or call record and fetch the corresponding
+detail in the same Campaign. Restrict those raw diagnostic endpoints to
+operators entitled to see the underlying logs.
+
+New observation envelopes include `schema_version` and `run`. JSON snapshots
+without the underlying Campaign files return HTTP 409 `not_captured` on these
+resources. A missing session or artifact returns HTTP 404 `not_found`. A listed
+artifact whose retained source cannot be safely reconstructed returns HTTP 409
+`artifact_unavailable`.
