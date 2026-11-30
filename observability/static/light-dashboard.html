@@ -117,7 +117,8 @@
     function clearRunView(){currentDashboardData=null;$('dashboard-view').hidden=true;$('waiting').hidden=false;$('call-browser').hidden=true;$('call-detail').hidden=true;$('workspace').textContent='';$('capture').textContent='';$('gateway-result').textContent='Enter a complete Gateway Record ID.';for(const id of ['call-browser-rows','runtime-summary','agate-summary','lineages','kernels','shape-best','kernel-detail-shapes'])$(id).replaceChildren();$('kernel-detail').hidden=true;$('kernel-history-view').hidden=false;$('token-latency-chart').replaceChildren();$('token-latency-chart').dataset.signature='';$('token-latency-legend').replaceChildren();$('token-latency-tooltip').hidden=true}
     function showWaiting(title,description){$('waiting').hidden=false;$('waiting').replaceChildren();const heading=document.createElement('h2'),message=document.createElement('p');heading.textContent=title;message.textContent=description;$('waiting').append(heading,message)}
     function renderRuns(runs){const nav=$('run-list');nav.replaceChildren();if(!runs.length){const emptyMessage=document.createElement('div');emptyMessage.className='run-empty';emptyMessage.textContent='No Campaigns available.';nav.append(emptyMessage);return}runs.forEach(run=>{const button=document.createElement('button');button.type='button';button.className='run-choice';button.textContent=run.name||run.id;button.setAttribute('aria-current',run.id===selectedRunId?'true':'false');button.setAttribute('aria-label',`Select Campaign ${run.name||run.id}`);button.addEventListener('click',()=>selectRun(run.id));nav.append(button)})}
-    function selectRun(runId){if(runId===selectedRunId)return;selectedRunId=runId;selectionRevision++;callBrowserRevision++;detailRevision++;const url=new URL(location.href);url.searchParams.set('run',runId);history.replaceState(null,'',url);clearRunView();showWaiting('Loading Campaign…','Fetching the latest observability snapshot.');$('connection').textContent='Loading…';$('connection').className='muted';renderRuns(window.availableRuns||[]);loadSummary(runId,selectionRevision)}
+    function invalidateRunRequests(){selectionRevision++;callBrowserRevision++;detailRevision++}
+    function selectRun(runId){if(runId===selectedRunId)return;selectedRunId=runId;invalidateRunRequests();const url=new URL(location.href);url.searchParams.set('run',runId);history.replaceState(null,'',url);clearRunView();showWaiting('Loading Campaign…','Fetching the latest observability snapshot.');$('connection').textContent='Loading…';$('connection').className='muted';renderRuns(window.availableRuns||[]);loadSummary(runId,selectionRevision)}
     const jsonText=(value,fallback='Not available in this observability snapshot.')=>value==null?fallback:JSON.stringify(value,null,2);
     function legacyRuntimeReceipt(audit){if(!audit||['pending','running'].includes(String(audit.state||'').toLowerCase()))return null;const operation=audit.tool||audit.operation||'runtime',lines=typeof audit.stdout==='string'?audit.stdout.split(/\r?\n/):[],plain=[],structured=[];for(const line of lines){if(!line)continue;const match=line.match(/^\[[^\]]+\]\s+([A-Za-z0-9_]+)_JSON=(.*)$/);if(!match){plain.push(line);continue}try{structured.push({kind:match[1],value:JSON.parse(match[2])})}catch{plain.push(line)}}const selected=structured.find(item=>item.kind==='GATEWAY_ERROR'||item.kind==='SOURCE_ERROR')||structured.at(-1),value=selected?.value;if(value&&typeof value==='object'&&!Array.isArray(value)&&typeof value.operation==='string'&&typeof value.status==='string'){const result={...value};delete result.operation;delete result.status;return {operation:value.operation,status:value.status,result}}const failed=audit.state==='failed'||Number(audit.exit_code||audit.execution_exit_code||0)!==0,result=value&&typeof value==='object'&&!Array.isArray(value)?{...value}:{};if(plain.length)result.stdout=plain.join('\n')+'\n';if(typeof audit.stderr==='string'&&audit.stderr)result.stderr=audit.stderr;if(failed&&!result.error&&audit.error)result.error=audit.error;if(!Object.keys(result).length)return null;return {operation,status:failed?'failed':'completed',result}}
     const formattedResponse=value=>{if(typeof value!=='string')return '';try{return JSON.stringify(JSON.parse(value),null,2)}catch{return value}};
@@ -191,19 +192,33 @@
         const runs=Array.isArray(payload.runs)?payload.runs:[];
         window.availableRuns=runs;
         refreshMs=payload.refresh_ms||5000;
-        renderRuns(runs);
         $('run-refresh').textContent=`Refreshes every ${Math.round(refreshMs/1000)}s`;
         const requestedRun=new URLSearchParams(location.search).get('run');
-        if(requestedRun&&runs.some(run=>run.id===requestedRun)){
-          if(selectedRunId!==requestedRun){selectedRunId=requestedRun;selectionRevision++;showWaiting('Loading Campaign…','Fetching the latest observability snapshot.')}
+        if(requestedRun){
+          if(selectedRunId!==requestedRun){selectedRunId=requestedRun;invalidateRunRequests();clearRunView()}
           renderRuns(runs);
-          await loadSummary(selectedRunId,selectionRevision);
+          if(runs.some(run=>run.id===requestedRun)){
+            if($('dashboard-view').hidden)showWaiting('Loading Campaign…','Fetching the latest observability snapshot.');
+            await loadSummary(selectedRunId,selectionRevision);
+          }else{
+            invalidateRunRequests();
+            clearRunView();
+            showWaiting('Waiting for Campaign',`Campaign “${requestedRun}” is unavailable. The dashboard will restore it automatically if it returns. Select another Campaign from the sidebar to switch.`);
+            $('connection').textContent='Waiting for Campaign';
+            $('connection').className='muted';
+            $('error').hidden=true;
+          }
         }else if(runs.length){
           selectRun(runs[0].id);
         }else{
+          renderRuns(runs);
           selectedRunId=null;
+          invalidateRunRequests();
           clearRunView();
           showWaiting('Waiting for Campaigns','The dashboard will refresh automatically when a Campaign becomes available.');
+          $('connection').textContent='Waiting for Campaigns';
+          $('connection').className='muted';
+          $('error').hidden=true;
         }
       }catch(error){
         $('connection').textContent='Campaign list unavailable';

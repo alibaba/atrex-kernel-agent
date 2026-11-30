@@ -38,6 +38,8 @@ python -m aka.dashboard --logdir /path/to/runs
 
 The sidebar lists immediate, visible Campaign directories containing `campaign.json`.
 New Campaigns appear on refresh. Select one to see its measurements and call details.
+If the selected Campaign disappears, its URL stays selected and the viewer waits for it to
+return. Choose another Campaign in the sidebar to switch immediately.
 Passing a Campaign root to `--logdir` opens that Campaign directly.
 Use the positional file argument to reopen a captured JSON snapshot.
 
