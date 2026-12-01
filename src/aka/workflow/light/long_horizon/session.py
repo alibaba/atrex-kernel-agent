@@ -32,9 +32,58 @@ from aka.workflow.light.orchestration.constants import DEFAULT_OUTPUT_LIMIT_RECO
 _CLAUDE_TRANSIENT_API_ERRORS = {"api error: terminated"}
 _CLAUDE_COMPACTION_FAILURE = "automatic compaction failed"
 _CLAUDE_COMPACTION_CONNECTION_LOSS = "connection lost mid-response"
+_CLAUDE_CONTEXT_OVERFLOW_PHRASES = (
+    "range of input length",
+    "prompt is too long",
+    "context_length_exceeded",
+    "maximum context length",
+    "exceed context limit",
+    "exceeds the model's maximum context",
+    "input is too long",
+)
 _DEPENDENCY_POLICY_MARKER = (
     "Agent host policy violation:"
 )
+
+
+def _is_claude_context_overflow(message: str) -> bool:
+    """Recognize hard model input/context length limit rejections."""
+    normalized = message.strip().casefold()
+    if any(phrase in normalized for phrase in _CLAUDE_CONTEXT_OVERFLOW_PHRASES):
+        return True
+    return "request too large" in normalized and any(
+        token in normalized for token in ("token", "context", "length")
+    )
+
+
+def _claude_context_overflow_error(stdout: str) -> str:
+    """Return a bounded context-overflow diagnostic from Claude's stream output."""
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        if event.get("type") == "result" and event.get("is_error") is True:
+            value = event.get("result")
+            if isinstance(value, str) and _is_claude_context_overflow(value):
+                return value.strip()[:300]
+        if event.get("isApiErrorMessage") is not True:
+            continue
+        message = event.get("message")
+        if not isinstance(message, dict):
+            continue
+        content = message.get("content")
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if not isinstance(block, dict) or block.get("type") != "text":
+                continue
+            value = block.get("text")
+            if isinstance(value, str) and _is_claude_context_overflow(value):
+                return value.strip()[:300]
+    return ""
 
 
 def _dependency_policy_violation(exit_status: int, stderr: str) -> str:
@@ -194,6 +243,7 @@ class LongSessionRunner:
             attempt = 0
             rate_limit_retries = 0
             compaction_fresh_recovery_used = False
+            context_overflow_fresh_recovery_used = False
             # A trajectory continuation must use the provider's real resume
             # command on its first invocation. Supplying the old id to a fresh
             # command would silently create a disconnected conversation.
@@ -305,6 +355,17 @@ class LongSessionRunner:
                     terminal_failure_kind = failure_kind
                 else:
                     terminal_failure_kind = None
+                context_overflow_error = (
+                    _claude_context_overflow_error(stdout)
+                    if self.agent_cli == "claude" and not failure_kind
+                    else ""
+                )
+                if context_overflow_error:
+                    failure_kind, provider_error_code = (
+                        "context_overflow",
+                        "input_length_exceeded",
+                    )
+                    terminal_failure_kind = failure_kind
                 if failure_kind:
                     exit_status = exit_status or 1
                 total_tokens += self.usage_policy(turn)
@@ -490,6 +551,64 @@ class LongSessionRunner:
                               "same-session continuation "
                               f"{output_limit_recoveries}/{output_limit_recovery_retries}",
                               flush=True)
+                        continue
+                    if failure_kind == "context_overflow":
+                        completion_diagnosis = (
+                            "Provider session exceeded context length limit: "
+                            f"{context_overflow_error}"
+                        )
+                        if context_overflow_fresh_recovery_used:
+                            completion_diagnosis += (
+                                "; fresh-session recovery already used (1/1)"
+                            )
+                            break
+                        if (
+                            remaining_token_budget is not None
+                            and total_tokens >= remaining_token_budget
+                        ):
+                            completion_diagnosis += f"; {stage_name} token budget exhausted"
+                            break
+                        if active_budget.remaining() <= 0:
+                            completion_diagnosis += (
+                                f"; {stage_name} active-time budget exhausted"
+                            )
+                            timed_out = True
+                            break
+                        native.close()
+                        active_session_id = str(uuid.uuid4())
+                        session_id = active_session_id
+                        session_environment["ATREX_OUTPUT_LIMIT_RECOVERY_SCOPE"] = (
+                            session_id
+                        )
+                        native = self.agent.open_session(
+                            self.agent_cli,
+                            workspace,
+                            session_id=active_session_id,
+                            environment=session_environment,
+                            output_directory=output_directory,
+                            access=access,
+                        )
+                        next_prompt = (
+                            prompt.rstrip()
+                            + "\n\n"
+                            + f"Recover the SAME {stage_name} in a fresh provider Session "
+                            "because the previous Session exceeded the model's context length "
+                            "limit. Preserve the current source tree, Git checkpoints, "
+                            "PROGRESS.md, Gateway Records, and recorded research. Inspect "
+                            "durable state before doing new work; do not reset the candidate "
+                            "or repeat completed measurements. Continue with one small "
+                            "evidence-backed step at a time; do not treat the recovery itself "
+                            f"as a terminal condition. {completion_instruction.strip()}"
+                        )
+                        retry_resume = False
+                        purpose = "context_overflow_recovery"
+                        context_overflow_fresh_recovery_used = True
+                        terminal_failure_kind = None
+                        print(
+                            "[long-horizon] provider context length limit exceeded; preserving "
+                            f"{stage_name} draft; fresh-session recovery 1/1",
+                            flush=True,
+                        )
                         continue
                     transient_api_error = (
                         _claude_transient_api_error(stdout)

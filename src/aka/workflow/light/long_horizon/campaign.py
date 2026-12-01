@@ -91,7 +91,9 @@ class LongHorizonCampaign:
         ) else "episode"
 
     @staticmethod
-    def _continuation_delta(state: SupervisorState) -> str:
+    def _continuation_delta(
+        state: SupervisorState, *, fresh_session: bool = False
+    ) -> str:
         """Render a bounded authoritative settlement for the next Episode."""
         if not state.attempts:
             return ""
@@ -105,14 +107,24 @@ class LongHorizonCampaign:
         encoded = json.dumps(delta, sort_keys=True, ensure_ascii=False, default=str)
         if len(encoded) > 4_000:
             encoded = encoded[:3_900] + "...<bounded>"
-        return (
-            "Continue the SAME trajectory and native provider Session into a new Episode. "
-            "Do not restart optimization from first principles or replay all history. "
-            "The summary below describes only the previous audit segment; accepted "
-            "submit-kernel receipts, local Git, and saved Gateway Records remain authoritative. "
-            "Inspect the current trajectory state and continue the highest-value unfinished work.\n"
-            f"Previous segment summary: {encoded}\n\n"
-        )
+        if fresh_session:
+            header = (
+                "Continue the SAME trajectory in a fresh provider Session because "
+                "the prior Session was reset after reaching the model's context length "
+                "limit. Do not restart optimization from first principles; accepted "
+                "submit-kernel receipts, PROGRESS.md, local Git, and saved Gateway "
+                "Records remain authoritative. Inspect durable state and continue "
+                "the highest-value unfinished work.\n"
+            )
+        else:
+            header = (
+                "Continue the SAME trajectory and native provider Session into a new Episode. "
+                "Do not restart optimization from first principles or replay all history. "
+                "The summary below describes only the previous audit segment; accepted "
+                "submit-kernel receipts, local Git, and saved Gateway Records remain authoritative. "
+                "Inspect the current trajectory state and continue the highest-value unfinished work.\n"
+            )
+        return f"{header}Previous segment summary: {encoded}\n\n"
 
     def _expected_shape_ids(self) -> set[str] | None:
         private_reference_dir = self.base_campaign.private_reference_dir
@@ -258,6 +270,7 @@ class LongHorizonCampaign:
         output_limit_recoveries: int,
         dependency_policy_recoveries: int,
         violation: str = "",
+        session_reset_reason: str = "",
     ) -> None:
         """Close an audit segment without sealing, promoting, or rewriting Git.
 
@@ -277,6 +290,7 @@ class LongHorizonCampaign:
             "violation": violation or None,
             "agent_head": candidate_commit or None,
             "session_id": session_id or None,
+            "session_reset_reason": session_reset_reason or None,
             "resume_count": max(0, int(resume_count)),
             "tokens": max(0, int(tokens)),
             "output_limit_recoveries": max(0, int(output_limit_recoveries)),
@@ -301,7 +315,9 @@ class LongHorizonCampaign:
         }
         store.archive_attempt(episode, attempt)
         state.attempts.append(attempt)
-        if session_id:
+        if session_reset_reason:
+            state.session_id = ""
+        elif session_id:
             state.session_id = session_id
             state.session_backend = getattr(
                 self.base_campaign, "agent_cli", "claude"
@@ -462,17 +478,26 @@ class LongHorizonCampaign:
                     f"{agent_cli} cannot resume the persistent optimization Session; "
                     "use a provider with native Session resume or run a single segment"
                 )
+            prior_session_reset = bool(
+                state.attempts and state.attempts[-1].get("session_reset_reason")
+            )
             continuing_session_id = (
                 state.session_id
                 if resume_supported and state.session_backend == agent_cli
                 else ""
             )
-            if state.episodes > 0 and not continuing_session_id:
+            if (
+                state.episodes > 0
+                and not continuing_session_id
+                and not prior_session_reset
+            ):
                 raise RuntimeError(
                     "The prior optimization segment has no resumable provider Session ID"
                 )
             if continuing_session_id:
                 prompt = self._continuation_delta(state) + prompt
+            elif prior_session_reset:
+                prompt = self._continuation_delta(state, fresh_session=True) + prompt
             store.write_brief(episode, prompt)
             telemetry_environment = {
                 "ATREX_EPISODE_MODE": episode_mode,
@@ -552,6 +577,12 @@ class LongHorizonCampaign:
                 output_limit_recoveries=result.output_limit_recoveries,
                 dependency_policy_recoveries=(
                     result.dependency_policy_recoveries
+                ),
+                session_reset_reason=(
+                    "context_overflow"
+                    if getattr(result, "terminal_failure_kind", None)
+                    == "context_overflow"
+                    else ""
                 ),
             )
 

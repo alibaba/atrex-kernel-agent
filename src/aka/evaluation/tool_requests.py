@@ -284,7 +284,7 @@ def request_from_argv(argv, *, workspace, evaluation_input, configuration, works
             request = {key: request[key] for key in ("spec", "candidate", "env_vars")}
             if ssh:
                 request['diagnostic_reference'] = diagnostic_reference
-            request.update(init_kwargs=first.get("init_kwargs", {}), timeout_s=configuration.timeout)
+            request.update(init_kwargs=first.get("init_kwargs") or {}, timeout_s=configuration.timeout)
             if requirements:
                 request["requirements"] = requirements
             if args.deps_mode is not None:
