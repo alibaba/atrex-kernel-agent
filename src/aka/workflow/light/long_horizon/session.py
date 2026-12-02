@@ -33,13 +33,10 @@ _CLAUDE_TRANSIENT_API_ERRORS = {"api error: terminated"}
 _CLAUDE_COMPACTION_FAILURE = "automatic compaction failed"
 _CLAUDE_COMPACTION_CONNECTION_LOSS = "connection lost mid-response"
 _CLAUDE_CONTEXT_OVERFLOW_PHRASES = (
+    # Observed DashScope/Qwen HTTP 400: "Range of input length should be [1, 983616]"
     "range of input length",
+    # Observed Anthropic / Claude Code API error: "Prompt is too long"
     "prompt is too long",
-    "context_length_exceeded",
-    "maximum context length",
-    "exceed context limit",
-    "exceeds the model's maximum context",
-    "input is too long",
 )
 _DEPENDENCY_POLICY_MARKER = (
     "Agent host policy violation:"
@@ -49,15 +46,15 @@ _DEPENDENCY_POLICY_MARKER = (
 def _is_claude_context_overflow(message: str) -> bool:
     """Recognize hard model input/context length limit rejections."""
     normalized = message.strip().casefold()
-    if any(phrase in normalized for phrase in _CLAUDE_CONTEXT_OVERFLOW_PHRASES):
-        return True
-    return "request too large" in normalized and any(
-        token in normalized for token in ("token", "context", "length")
-    )
+    return any(phrase in normalized for phrase in _CLAUDE_CONTEXT_OVERFLOW_PHRASES)
 
 
 def _claude_context_overflow_error(stdout: str) -> str:
-    """Return a bounded context-overflow diagnostic from Claude's stream output."""
+    """Return a bounded context-overflow diagnostic from a failed Claude stream."""
+    saw_result = False
+    result_is_error = False
+    result_error = ""
+    mid_stream_error = ""
     for line in stdout.splitlines():
         try:
             event = json.loads(line)
@@ -65,11 +62,16 @@ def _claude_context_overflow_error(stdout: str) -> str:
             continue
         if not isinstance(event, dict):
             continue
-        if event.get("type") == "result" and event.get("is_error") is True:
-            value = event.get("result")
-            if isinstance(value, str) and _is_claude_context_overflow(value):
-                return value.strip()[:300]
-        if event.get("isApiErrorMessage") is not True:
+        if event.get("type") == "result":
+            saw_result = True
+            result_is_error = event.get("is_error") is True
+            result_error = ""
+            if result_is_error:
+                value = event.get("result")
+                if isinstance(value, str) and _is_claude_context_overflow(value):
+                    result_error = value.strip()[:300]
+            continue
+        if mid_stream_error or event.get("isApiErrorMessage") is not True:
             continue
         message = event.get("message")
         if not isinstance(message, dict):
@@ -82,8 +84,11 @@ def _claude_context_overflow_error(stdout: str) -> str:
                 continue
             value = block.get("text")
             if isinstance(value, str) and _is_claude_context_overflow(value):
-                return value.strip()[:300]
-    return ""
+                mid_stream_error = value.strip()[:300]
+                break
+    if saw_result and not result_is_error:
+        return ""
+    return result_error or mid_stream_error
 
 
 def _dependency_policy_violation(exit_status: int, stderr: str) -> str:
