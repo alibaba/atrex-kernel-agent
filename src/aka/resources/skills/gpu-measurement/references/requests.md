@@ -63,7 +63,9 @@ evidence. Its task_worker_requirements identifies Task dependency pins; match th
 imports and APIs. When configured by the gateway, `observed.sources` maps installed packages to their version-matched
 source repository `url`, `ref`, and `examples` roots; when reachable from the workspace host,
 inspect those locally (for example via a shallow sparse `git clone`) rather than running GPU
-`command` jobs for static API or example lookup.
+`command` jobs for static API or example lookup. Prefer delegating local repository lookup to a
+read-only subagent (when available) and returning only concise API signatures and minimal excerpts
+to keep the main optimization session context compact.
 Read this tool's help for optional capability queries.
 
 ## profile
