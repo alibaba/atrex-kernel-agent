@@ -255,7 +255,14 @@ Each attempt creates a fresh workspace. The content store reuses verified
 input blobs and build artifacts across executions. Candidate evaluation,
 publication and export use the frozen contract and its exact source revision.
 
-A host may select a different transport executable with `AKA_REMOTE_TRANSPORT`.
+For standard Kubernetes, select `config.transport="kubectl"`. Hosts with an
+authenticated ASI CLI can select `"asicli"`. The task saves the selection for
+recovery. For ASI, use `aka-asicli-transport identity` to read the Pod UID.
+The ASI CLI enforces the supplied UID on exec. The downward API example above
+applies to kubectl.
+
+When the task omits `transport`, the host can select a transport executable
+with `AKA_REMOTE_TRANSPORT`.
 It receives `identity --pod NAME [--context X] [--namespace N] [--container C] [--uid U]`
 or `exec` with the same arguments followed by `-- COMMAND ARG...`. Identity
 returns one JSON object containing Kubernetes-compatible `metadata.uid` and

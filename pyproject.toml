@@ -12,6 +12,7 @@ license = {file = "LICENSE"}
 
 [project.scripts]
 aka = "aka.cli:main"
+aka-asicli-transport = "aka.light.execution.asicli:main"
 aka-kubectl-transport = "aka.light.execution.kubectl:main"
 
 [tool.setuptools.packages.find]
