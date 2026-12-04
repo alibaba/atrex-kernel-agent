@@ -127,7 +127,8 @@ Agent fields: `runtime` defaults to `claude`; `reasoning_effort` defaults to
 `high`; `sandbox` defaults to `none`. `model` selects a model, `provider` selects
 a pi provider, and `profile` selects host configuration from `~/.atrex/aka-agents.json`
 (or `AKA_AGENT_PROFILES`). Task options override profile defaults. Supported native
-persistent runtimes include Claude, Codex and pi. Unsupported continuation or a
+persistent runtimes include Claude, Codex, pi and Antigravity. Select Antigravity
+with `agent={"runtime":"antigravity"}` on a host with its CLI installed. Unsupported continuation or a
 missing executable is detected before GPU admission. Pi uses its current
 `--print --mode json --session ID` protocol and task-owned session storage.
 
@@ -183,6 +184,7 @@ and `AKA_TASK_TOKEN`. Allowed operations:
 | `results` | none |
 | `events` | optional `--after` |
 | `execute` | internal transport for `aka execution`, described below |
+| `case` | operator, logical M, source and mode via `aka case` |
 
 The coding Agent uses the existing `aka execution` entry point inside its bound
 session. The task selects the backend; the Agent selects commands and experiments:
@@ -269,3 +271,35 @@ returns one JSON object containing Kubernetes-compatible `metadata.uid` and
 `status.containerStatuses`. Exec must preserve argv, stdout, stderr, and exit
 status and enforce every supplied UID at the target before forwarding the
 command. The executable and its credentials are host configuration.
+
+## Single-case diagnostics
+
+A task can expose individual cases from its correctness and timing harness. In
+the frozen contract directory, add a `case.json` with operator names, supported
+logical M values and the command to run. For example:
+
+```json
+{"operators":{"projection":[1,4,8]},"command":["python3","contract/judge.py","--operator","{operator}","--m","{m}"]}
+```
+
+In a bound research session, run:
+
+```sh
+aka case --operator projection --m 1 --source baseline
+aka case --operator projection --m 1 --mode profile
+aka case --operator projection --m 1 --mode sass
+```
+
+A parent can pass `--task TASK_ID --root ROOT`. The task host snapshots the
+frozen baseline or current candidate working tree and returns the source hash
+and research execution ID. M is the logical input size before harness padding.
+Use the same input builder, numerical oracle and timing routine as full
+acceptance. Emit one passing `AKA_TASK_RESULT=` record with a single latency
+metric in `us` whose context is `OPERATOR/M<logical M>`.
+
+For profiling, warm up and enclose one representative operator call in an NVTX
+push/pop range named `aka_case`. The target needs Nsight Compute (`ncu`).
+Profile and SASS modes retain `aka-case.ncu-rep`; SASS also retains the full
+disassembly in `aka-case.sass.txt`. From a bound session, retrieve the original
+receipt with `aka execution --execution-id ID`. These commands consume the
+research execution budget. Publishing a candidate requires full acceptance.

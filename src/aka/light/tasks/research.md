@@ -13,6 +13,7 @@ Use this command prefix: `{python} -m aka`
 
   execution [--input REMOTE=LOCAL] [--output PATH] [--env KEY=VALUE] -- COMMAND ARG...
   execution --execution-id ID
+  case --operator NAME --m ROWS --source baseline|candidate --mode measure|profile|sass
   task invoke measure
   task invoke submit-candidate --evaluation-id EVALUATION_ID
   task invoke results
