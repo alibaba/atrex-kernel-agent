@@ -28,7 +28,7 @@ def main():
     record = json.loads(lines[0])
     if record.get("complete") is not True or record.get("verdict") != "pass":
         raise SystemExit("Single-case validation failed: " + str(record.get("reason", record)))
-    key = os.environ["AKA_CASE_OPERATOR"] + "/M" + os.environ["AKA_CASE_M"]
+    key = os.environ["AKA_CASE_ID"]
     latency = [x for x in record["metrics"] if x["name"] == "latency"]
     if (len(latency) != 1 or latency[0].get("context") != key or latency[0].get("unit") != "us"
             or type(latency[0].get("value")) not in (int, float)

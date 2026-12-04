@@ -7,6 +7,7 @@ import shlex
 import sys
 
 from .content import document
+from .continuation import continuation_prompt
 from .service import TaskService, exclusive
 
 
@@ -125,7 +126,7 @@ def run_sessions(service, task_id, spec, goal, runtime_environment, *, agent_fac
     try:
         resume = bool(task["session"])
         if resume and stopped_for_budget(service.store, task_id):
-            episode_prompt = goal.describe()
+            episode_prompt = None
         else:
             episode_prompt = prompt(service, task_id, spec, goal)
         while True:
@@ -149,7 +150,7 @@ def run_sessions(service, task_id, spec, goal, runtime_environment, *, agent_fac
                 return
             if resume and not session.supports_resume:
                 raise ValueError("Selected Agent runtime cannot resume a persistent session")
-            message = episode_prompt
+            message = continuation_prompt(service, task_id, goal, episode_prompt) if resume else episode_prompt
             with service.store.connect() as db:
                 feedback = [json.loads(row[0]) for row in db.execute(
                     "SELECT data FROM events WHERE task_id=? AND kind='integration_feedback' ORDER BY seq DESC LIMIT 10", (task_id,))][::-1]
@@ -174,7 +175,7 @@ def run_sessions(service, task_id, spec, goal, runtime_environment, *, agent_fac
                 service.store.state(task_id, "needs_input", "Agent did not report usage required by the token budget")
                 return
             resume = True
-            episode_prompt = goal.describe()
+            episode_prompt = None
     finally:
         session.close()
         owner.close()

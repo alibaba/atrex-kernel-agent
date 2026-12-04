@@ -114,7 +114,7 @@ class TaskRuntime:
 
     def call(self, operation, args):
         allowed = {"execute": {"argv", "files", "outputs", "environment", "execution_id", "launch_mode", "source_mode"},
-                   "case": {"operator", "m", "source", "mode"},
+                   "case": {"case_id", "list_only", "source", "mode"},
                    "measure": {"scope", "evaluation_id"}, "submit-candidate": {"evaluation_id"},
                    "artifact": {"artifact_id", "offset", "size"},
                    "results": set(), "events": {"after"}}

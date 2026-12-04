@@ -162,6 +162,17 @@ the original submission, while export includes the current manifest.
 When a budget top-up reopens the same research session, the next prompt contains
 the objective and any parent feedback. New sessions and workers recovering
 directly from an interruption receive the full research instructions.
+Continuations with per-shape timings include a two-column comparison of
+absolute latencies in microseconds. The left value comes from the best matching
+accepted implementation published before the candidate was evaluated, or the
+frozen baseline when it is the first comparison. The right value comes from
+the latest complete passing candidate measurement. Missing measurements appear
+as a dash. Rows are matched by the harness metric's exact `context` key.
+The first column uses the workload parameters from the frozen case catalog or
+`shapes.json`, including constructor and input arguments when provided.
+Cases with common arguments share a tuple header. Other cases display named
+arguments, or the context key if the contract supplies no shape metadata. Cases with identical labels
+also show their keys so their separate measurements remain identifiable.
 
 The default objective accepts `ordering=lexicographic|pareto` and nonempty
 `metrics` with `name`, `unit`, `direction=minimize|maximize`, optional `context`
@@ -277,28 +288,42 @@ command. The executable and its credentials are host configuration.
 
 ## Single-case diagnostics
 
-A task can expose individual cases from its correctness and timing harness. In
-the frozen contract directory, add a `case.json` with operator names, supported
-logical M values and the command to run. For example:
+A task can expose individual cases from its correctness and timing harness.
+The contract author chooses a unique, nonempty string for each case or reuses
+the workload's existing key. AKA treats the ID as opaque. The research agent
+selects an exact key from the frozen catalog for every single-case run.
+In `case.json`, point `cases` at the frozen JSON map of IDs to workload
+descriptors, or supply that map inline. It defaults to `shapes.json`.
 
 ```json
-{"operators":{"projection":[1,4,8]},"command":["python3","contract/judge.py","--operator","{operator}","--m","{m}"]}
+{
+  "cases": {
+    "decode-short": {"q_len": 1, "kv_len": 128, "dtype": "bf16"},
+    "decode-long":  {"q_len": 1, "kv_len": 8192, "dtype": "bf16"}
+  },
+  "command": ["python3", "contract/judge.py", "--case-id", "{case_id}"]
+}
 ```
 
-In a bound research session, run:
+In a bound research session, list cases and select the exact ID.
 
 ```sh
-aka case --operator projection --m 1 --source baseline
-aka case --operator projection --m 1 --mode profile
-aka case --operator projection --m 1 --mode sass
+aka case --list
+aka case --case-id decode-long --source baseline
+aka case --case-id decode-long --mode profile
+aka case --case-id decode-long --mode sass
 ```
 
 A parent can pass `--task TASK_ID --root ROOT`. The task host snapshots the
 frozen baseline or current candidate working tree and returns the source hash
-and research execution ID. M is the logical input size before harness padding.
-Use the same input builder, numerical oracle and timing routine as full
-acceptance. Emit one passing `AKA_TASK_RESULT=` record with a single latency
-metric in `us` whose context is `OPERATOR/M<logical M>`.
+and research execution ID. The harness receives the ID in `{case_id}` and
+`AKA_CASE_ID`. Use the same input builder, numerical oracle and timing routine
+as full acceptance. Emit one passing `AKA_TASK_RESULT=` record with a single
+latency metric in `us` whose context equals the selected ID.
+
+Existing contracts with an `operators` mapping expose IDs such as
+`projection/M1` in `--list`. Selecting that ID supplies the original operator
+and logical M to the frozen harness.
 
 For profiling, warm up and enclose one representative operator call in an NVTX
 push/pop range named `aka_case`. The target needs Nsight Compute (`ncu`).
