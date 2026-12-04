@@ -159,6 +159,9 @@ are read before the next admission; `agent_seconds` takes effect when a worker
 opens its session and never changes an already running invocation's deadline.
 The ledger holds the current budget; task.json in the task directory preserves
 the original submission, while export includes the current manifest.
+When a budget top-up reopens the same research session, the next prompt contains
+the objective and any parent feedback. New sessions and workers recovering
+directly from an interruption receive the full research instructions.
 
 The default objective accepts `ordering=lexicographic|pareto` and nonempty
 `metrics` with `name`, `unit`, `direction=minimize|maximize`, optional `context`

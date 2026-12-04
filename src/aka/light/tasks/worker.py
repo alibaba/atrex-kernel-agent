@@ -10,6 +10,25 @@ from .content import document
 from .service import TaskService, exclusive
 
 
+BUDGET_EXHAUSTED = "Agent admission budget exhausted"
+
+
+def stopped_for_budget(store, task_id):
+    # A restart records "running" before it reopens the session. A newer
+    # episode admission supersedes an older budget stop, even after a crash.
+    with store.connect() as db:
+        last = db.execute("""
+            SELECT kind, data FROM events WHERE task_id=? AND
+                (kind='episode_started' OR
+                 (kind='state_changed' AND json_extract(data, '$.state') != 'running'))
+            ORDER BY seq DESC LIMIT 1
+        """, (task_id,)).fetchone()
+    if last is None or last["kind"] != "state_changed":
+        return False
+    stop = json.loads(last["data"])
+    return stop.get("state") == "finished" and stop.get("reason") == BUDGET_EXHAUSTED
+
+
 def prompt(service, task_id, spec, goal):
     policy = spec.get("config", {}).get("implementation", {})
     return Path(__file__).with_name("research.md").read_text().format(
@@ -105,8 +124,10 @@ def run_sessions(service, task_id, spec, goal, runtime_environment, *, agent_fac
                                               **runtime_environment})
     try:
         resume = bool(task["session"])
-        # Supply the full context on entry, including recovery after an interrupted turn.
-        episode_prompt = prompt(service, task_id, spec, goal)
+        if resume and stopped_for_budget(service.store, task_id):
+            episode_prompt = goal.describe()
+        else:
+            episode_prompt = prompt(service, task_id, spec, goal)
         while True:
             task = service.store.task(task_id)
             budget = task["manifest"].get("budget", {})
@@ -124,7 +145,7 @@ def run_sessions(service, task_id, spec, goal, runtime_environment, *, agent_fac
                     service.store.state(task_id, "needs_input", "Interrupted invocation has no token accounting; create a new budgeted task")
                     return
             if task["episodes"] >= budget.get("episodes", 1) or task["tokens"] >= budget.get("tokens", 2**63 - 1):
-                service.store.state(task_id, "finished", "Agent admission budget exhausted")
+                service.store.state(task_id, "finished", BUDGET_EXHAUSTED)
                 return
             if resume and not session.supports_resume:
                 raise ValueError("Selected Agent runtime cannot resume a persistent session")
