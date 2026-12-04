@@ -19,6 +19,7 @@ from .qoder import QoderAdapter
 from .pi import PiAdapter
 from .codex import CodexAdapter
 from .dsh import DshAdapter
+from .antigravity import AntigravityAdapter
 
 
 __all__ = [
@@ -26,6 +27,7 @@ __all__ = [
     "ClaudeLikeAdapter",
     "BackendAdapterRegistry",
     "AdapterFactory",
+    "AntigravityAdapter",
     "ClaudeAdapter",
     "CodexAdapter",
     "DshAdapter",
@@ -80,3 +82,4 @@ DEFAULT_BACKEND_REGISTRY.register("qodercli", QoderAdapter)
 DEFAULT_BACKEND_REGISTRY.register("codex", CodexAdapter)
 DEFAULT_BACKEND_REGISTRY.register("pi", PiAdapter)
 DEFAULT_BACKEND_REGISTRY.register("dsh", DshAdapter)
+DEFAULT_BACKEND_REGISTRY.register("antigravity", AntigravityAdapter)

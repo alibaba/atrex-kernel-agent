@@ -76,10 +76,6 @@ def check(source, policy, *, contract_id, source_id, directory, agent_config, in
             "implementation_requirements": {k: v for k, v in policy.items() if k != "reviewer"}})
         prompt_path = Path(__file__).parents[1] / "acceptance/dependency_review.md"
         message = prompt_path.read_text()
-        message += ("\nThe request's module_instructions define the external module, which need not use Model "
-                    "or kernel.py. Review all candidate files. implementation_requirements are the task's "
-                    "policy. When self_authored is false, still report factual categories using the schema; "
-                    "the host selects only the checks required by that policy.\n")
         owner = Agent(AgentOptions(timeout_seconds=240))
         session = owner.open_session(config["runtime"], review_root,
             access=AgentAccess(read_only_paths=(review_root / "candidate",)),

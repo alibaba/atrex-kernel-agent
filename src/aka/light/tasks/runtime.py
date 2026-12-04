@@ -62,7 +62,7 @@ class TaskRuntime:
                         raise ValueError("Tool arguments must be an object")
                     operation = self.path.removeprefix("/")
                     controller = owner.session_control
-                    scope = (controller.request() if controller and operation in {'execute', 'measure'}
+                    scope = (controller.request() if controller and operation in {'execute', 'measure', 'case'}
                              else nullcontext())
                     with scope:
                         result = owner.call(operation, args)
@@ -114,11 +114,15 @@ class TaskRuntime:
 
     def call(self, operation, args):
         allowed = {"execute": {"argv", "files", "outputs", "environment", "execution_id", "launch_mode", "source_mode"},
+                   "case": {"case_id", "list_only", "source", "mode"},
                    "measure": {"scope", "evaluation_id"}, "submit-candidate": {"evaluation_id"},
                    "artifact": {"artifact_id", "offset", "size"},
                    "results": set(), "events": {"after"}}
         if operation not in allowed or set(args) - allowed[operation]:
             raise ValueError("Unsupported task tool or arguments")
+        if operation == "case":
+            from .case_cli import run_case
+            return run_case(self.service, self.task_id, **args)
         if operation == "execute":
             return self.service.command(self.task_id, **args)
         if operation=='artifact':return self.service.artifact(self.task_id,**args)
@@ -142,7 +146,7 @@ def invoke(operation, args):
         # The host owns queue, cancellation and execution deadlines. A pooled
         # wait can exceed the legacy HTTP timeout without spending Agent time.
         timeout = (None if os.environ.get('AKA_TASK_POOLED_WAIT') == '1'
-                   and operation in {'execute', 'measure'} else 10860)
+                   and operation in {'execute', 'measure', 'case'} else 10860)
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.load(response)
     except urllib.error.HTTPError as error:

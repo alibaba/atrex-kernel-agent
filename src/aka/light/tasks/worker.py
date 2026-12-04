@@ -7,58 +7,37 @@ import shlex
 import sys
 
 from .content import document
+from .continuation import continuation_prompt
 from .service import TaskService, exclusive
 
 
+BUDGET_EXHAUSTED = "Agent admission budget exhausted"
+
+
+def stopped_for_budget(store, task_id):
+    # A restart records "running" before it reopens the session. A newer
+    # episode admission supersedes an older budget stop, even after a crash.
+    with store.connect() as db:
+        last = db.execute("""
+            SELECT kind, data FROM events WHERE task_id=? AND
+                (kind='episode_started' OR
+                 (kind='state_changed' AND json_extract(data, '$.state') != 'running'))
+            ORDER BY seq DESC LIMIT 1
+        """, (task_id,)).fetchone()
+    if last is None or last["kind"] != "state_changed":
+        return False
+    stop = json.loads(last["data"])
+    return stop.get("state") == "finished" and stop.get("reason") == BUDGET_EXHAUSTED
+
+
 def prompt(service, task_id, spec, goal):
-    root = service.directory(task_id)
-    command = shlex.join([sys.executable, "-m", "aka.light.tasks.cli", "invoke"])
-    execution = shlex.join([sys.executable, "-m", "aka.light.execution.command_cli"])
-    return f"""Continue this GPU module research task in the same source workspace and Session.
-
-{spec['instructions']}
-
-Caller notes for this research task:
-{spec.get('notes', '')}
-Follow these research and reporting instructions within the frozen contract.
-Notes do not change acceptance rules, precision, implementation policy or budgets.
-
-Implementation requirements checked independently on the published source:
-{document({k: v for k, v in spec.get('config', {}).get('implementation', {}).items() if k != 'reviewer'})}
-
-Objective (used by both candidate selection and reports):
-{goal.describe()}
-
-The task contract is frozen at {root / 'contract'}. Read it; never modify it.
-Only edit the current candidate workspace. Keep reference, workload, validation,
-execution configuration, task ledger and saved evidence unchanged. Commit all candidate
-changes before measurement. Do not run GPU code on this host or access gateway credentials.
-
-Use these host-owned commands:
-  {command} measure
-  {command} submit-candidate --evaluation-id EVALUATION_ID
-  {command} results
-  {command} events
-
-For your own research experiments use the task-bound execution tool:
-  {execution} [--input REMOTE=LOCAL] [--output PATH] [--env KEY=VALUE] -- COMMAND ARG...
-This is the task-bound `aka execution` entry point.
-It uses the same execution backend as acceptance. Choose compilation, profiling,
-disassembly and experimental commands yourself; there are no separate tools for
-those operations. Agate uses dev internally. To run a shell script, pass
-`-- bash -lc '...'`. The workspace (including scratch/) is snapshotted for each
-call; you may experiment before committing. Each call starts in that snapshot,
-so combine dependent build/run commands in one call and request output files.
-Keep execution IDs and recover interrupted calls with `aka execution --execution-id ID`.
-Research output is not acceptance evidence. Commit a candidate and measure it
-through the frozen task contract before publishing.
-
-An acceptance evaluation must pass before submission. Diagnostic evidence is not acceptance.
-Submissions publish immutable candidates without changing your HEAD. Continue exploring
-after useful submissions; retain research notes under scratch/. The parent owns adoption.
-Declared adapter capabilities: {', '.join(spec['capabilities'])}.
-Delivery requirements: {document(spec['delivery'])}
-"""
+    policy = spec.get("config", {}).get("implementation", {})
+    return Path(__file__).with_name("research.md").read_text().format(
+        instructions=spec["instructions"], notes=spec.get("notes", ""),
+        objective=goal.describe(), requirements=document({k: v for k, v in policy.items() if k != "reviewer"}),
+        delivery=document(spec["delivery"]), capabilities=", ".join(spec["capabilities"]),
+        python=shlex.quote(sys.executable),
+    )
 
 
 def run(root, task_id, *, agent_factory=None):
@@ -146,6 +125,10 @@ def run_sessions(service, task_id, spec, goal, runtime_environment, *, agent_fac
                                               **runtime_environment})
     try:
         resume = bool(task["session"])
+        if resume and stopped_for_budget(service.store, task_id):
+            episode_prompt = None
+        else:
+            episode_prompt = prompt(service, task_id, spec, goal)
         while True:
             task = service.store.task(task_id)
             budget = task["manifest"].get("budget", {})
@@ -163,11 +146,11 @@ def run_sessions(service, task_id, spec, goal, runtime_environment, *, agent_fac
                     service.store.state(task_id, "needs_input", "Interrupted invocation has no token accounting; create a new budgeted task")
                     return
             if task["episodes"] >= budget.get("episodes", 1) or task["tokens"] >= budget.get("tokens", 2**63 - 1):
-                service.store.state(task_id, "finished", "Agent admission budget exhausted")
+                service.store.state(task_id, "finished", BUDGET_EXHAUSTED)
                 return
             if resume and not session.supports_resume:
                 raise ValueError("Selected Agent runtime cannot resume a persistent session")
-            message = prompt(service, task_id, spec, goal)
+            message = continuation_prompt(service, task_id, goal, episode_prompt) if resume else episode_prompt
             with service.store.connect() as db:
                 feedback = [json.loads(row[0]) for row in db.execute(
                     "SELECT data FROM events WHERE task_id=? AND kind='integration_feedback' ORDER BY seq DESC LIMIT 10", (task_id,))][::-1]
@@ -192,6 +175,7 @@ def run_sessions(service, task_id, spec, goal, runtime_environment, *, agent_fac
                 service.store.state(task_id, "needs_input", "Agent did not report usage required by the token budget")
                 return
             resume = True
+            episode_prompt = None
     finally:
         session.close()
         owner.close()

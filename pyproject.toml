@@ -12,6 +12,7 @@ license = {file = "LICENSE"}
 
 [project.scripts]
 aka = "aka.cli:main"
+aka-asicli-transport = "aka.light.execution.asicli:main"
 aka-kubectl-transport = "aka.light.execution.kubectl:main"
 
 [tool.setuptools.packages.find]
@@ -23,3 +24,4 @@ namespaces = false
 "aka.agent" = ["dsh_runtime.yml"]
 "aka.agent.execution" = ["proc_maps.c"]
 "aka.light.acceptance" = ["dependency_review.md"]
+"aka.light.tasks" = ["research.md"]

@@ -127,7 +127,8 @@ Agent fields: `runtime` defaults to `claude`; `reasoning_effort` defaults to
 `high`; `sandbox` defaults to `none`. `model` selects a model, `provider` selects
 a pi provider, and `profile` selects host configuration from `~/.atrex/aka-agents.json`
 (or `AKA_AGENT_PROFILES`). Task options override profile defaults. Supported native
-persistent runtimes include Claude, Codex and pi. Unsupported continuation or a
+persistent runtimes include Claude, Codex, pi and Antigravity. Select Antigravity
+with `agent={"runtime":"antigravity"}` on a host with its CLI installed. Unsupported continuation or a
 missing executable is detected before GPU admission. Pi uses its current
 `--print --mode json --session ID` protocol and task-owned session storage.
 
@@ -158,6 +159,20 @@ are read before the next admission; `agent_seconds` takes effect when a worker
 opens its session and never changes an already running invocation's deadline.
 The ledger holds the current budget; task.json in the task directory preserves
 the original submission, while export includes the current manifest.
+When a budget top-up reopens the same research session, the next prompt contains
+the objective and any parent feedback. New sessions and workers recovering
+directly from an interruption receive the full research instructions.
+Continuations with per-shape timings include a two-column comparison of
+absolute latencies in microseconds. The left value comes from the best matching
+accepted implementation published before the candidate was evaluated, or the
+frozen baseline when it is the first comparison. The right value comes from
+the latest complete passing candidate measurement. Missing measurements appear
+as a dash. Rows are matched by the harness metric's exact `context` key.
+The first column uses the workload parameters from the frozen case catalog or
+`shapes.json`, including constructor and input arguments when provided.
+Cases with common arguments share a tuple header. Other cases display named
+arguments, or the context key if the contract supplies no shape metadata. Cases with identical labels
+also show their keys so their separate measurements remain identifiable.
 
 The default objective accepts `ordering=lexicographic|pareto` and nonempty
 `metrics` with `name`, `unit`, `direction=minimize|maximize`, optional `context`
@@ -183,6 +198,7 @@ and `AKA_TASK_TOKEN`. Allowed operations:
 | `results` | none |
 | `events` | optional `--after` |
 | `execute` | internal transport for `aka execution`, described below |
+| `case` | operator, logical M, source and mode via `aka case` |
 
 The coding Agent uses the existing `aka execution` entry point inside its bound
 session. The task selects the backend; the Agent selects commands and experiments:
@@ -255,10 +271,63 @@ Each attempt creates a fresh workspace. The content store reuses verified
 input blobs and build artifacts across executions. Candidate evaluation,
 publication and export use the frozen contract and its exact source revision.
 
-A host may select a different transport executable with `AKA_REMOTE_TRANSPORT`.
+For standard Kubernetes, select `config.transport="kubectl"`. Hosts with an
+authenticated ASI CLI can select `"asicli"`. The task saves the selection for
+recovery. For ASI, use `aka-asicli-transport identity` to read the Pod UID.
+The ASI CLI enforces the supplied UID on exec. The downward API example above
+applies to kubectl.
+
+When the task omits `transport`, the host can select a transport executable
+with `AKA_REMOTE_TRANSPORT`.
 It receives `identity --pod NAME [--context X] [--namespace N] [--container C] [--uid U]`
 or `exec` with the same arguments followed by `-- COMMAND ARG...`. Identity
 returns one JSON object containing Kubernetes-compatible `metadata.uid` and
 `status.containerStatuses`. Exec must preserve argv, stdout, stderr, and exit
 status and enforce every supplied UID at the target before forwarding the
 command. The executable and its credentials are host configuration.
+
+## Single-case diagnostics
+
+A task can expose individual cases from its correctness and timing harness.
+The contract author chooses a unique, nonempty string for each case or reuses
+the workload's existing key. AKA treats the ID as opaque. The research agent
+selects an exact key from the frozen catalog for every single-case run.
+In `case.json`, point `cases` at the frozen JSON map of IDs to workload
+descriptors, or supply that map inline. It defaults to `shapes.json`.
+
+```json
+{
+  "cases": {
+    "decode-short": {"q_len": 1, "kv_len": 128, "dtype": "bf16"},
+    "decode-long":  {"q_len": 1, "kv_len": 8192, "dtype": "bf16"}
+  },
+  "command": ["python3", "contract/judge.py", "--case-id", "{case_id}"]
+}
+```
+
+In a bound research session, list cases and select the exact ID.
+
+```sh
+aka case --list
+aka case --case-id decode-long --source baseline
+aka case --case-id decode-long --mode profile
+aka case --case-id decode-long --mode sass
+```
+
+A parent can pass `--task TASK_ID --root ROOT`. The task host snapshots the
+frozen baseline or current candidate working tree and returns the source hash
+and research execution ID. The harness receives the ID in `{case_id}` and
+`AKA_CASE_ID`. Use the same input builder, numerical oracle and timing routine
+as full acceptance. Emit one passing `AKA_TASK_RESULT=` record with a single
+latency metric in `us` whose context equals the selected ID.
+
+Existing contracts with an `operators` mapping expose IDs such as
+`projection/M1` in `--list`. Selecting that ID supplies the original operator
+and logical M to the frozen harness.
+
+For profiling, warm up and enclose one representative operator call in an NVTX
+push/pop range named `aka_case`. The target needs Nsight Compute (`ncu`).
+Profile and SASS modes retain `aka-case.ncu-rep`; SASS also retains the full
+disassembly in `aka-case.sass.txt`. From a bound session, retrieve the original
+receipt with `aka execution --execution-id ID`. These commands consume the
+research execution budget. Publishing a candidate requires full acceptance.

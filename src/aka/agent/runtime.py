@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .backends import (
     DEFAULT_BACKEND_REGISTRY,
+    AntigravityAdapter,
     BackendAdapterRegistry,
     ClaudeAdapter,
     CodexAdapter,
@@ -252,6 +253,9 @@ class CliAgentRuntime:
         if self.id == "dsh":
             from .dsh import session_id_from_stream
             session_id = session_id_from_stream(stdout)
+        elif self.id == "antigravity":
+            from .backends.antigravity import antigravity_conversation_id_from_stream
+            session_id = antigravity_conversation_id_from_stream(stdout) or session_id
         try:
             events, terminal_usage = self._adapter.normalize_stream(stdout)
         except Exception as exc:

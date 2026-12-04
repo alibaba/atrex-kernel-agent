@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import subprocess
+import sys
 import time
 import zipfile
 import zlib
@@ -59,7 +60,7 @@ print('AKA_REMOTE='+json.dumps(v))
 
 def validate_config(config):
     allowed = {'pod', 'container', 'context', 'namespace', 'uid', 'remote_root', 'python',
-               'environment', 'poll_interval_s', 'resilience', 'scheduling', 'distributed', 'cache'}
+               'environment', 'poll_interval_s', 'resilience', 'scheduling', 'distributed', 'cache', 'transport'}
     if not isinstance(config, dict) or set(config) - allowed:
         raise ValueError('Invalid remote execution configuration')
     if not isinstance(config.get('pod'), str) or not config['pod']:
@@ -67,6 +68,8 @@ def validate_config(config):
     for name in allowed - {'environment', 'poll_interval_s', 'resilience', 'scheduling', 'distributed', 'cache'}:
         if name in config and (not isinstance(config[name], str) or not config[name]):
             raise ValueError(f'remote {name} must be nonempty text')
+    if 'transport' in config and config['transport'] not in ('asicli', 'kubectl'):
+        raise ValueError('remote transport must be asicli or kubectl')
     remote = PurePosixPath(config.get('remote_root', '/tmp/aka-executions'))
     if not remote.is_absolute() or '..' in remote.parts:
         raise ValueError('remote remote_root must be an absolute path')
@@ -109,6 +112,9 @@ class Executor:
         self.directory.mkdir(parents=True, exist_ok=True)
         self.on_job, self.control = on_job, control
         routing = {k: self.config.get(k, '') for k in ('pod', 'container', 'context', 'namespace', 'uid', 'remote_root')}
+        if 'transport' in self.config:
+            # Older manifests must retain their original job IDs on reconnect.
+            routing['transport'] = self.config['transport']
         self.job = 'remote-' + hashlib.sha256(json.dumps([routing, execution_id], sort_keys=True).encode()).hexdigest()[:32]
         if previous_job and previous_job != self.job:
             raise ValueError('REMOTE recovery target differs from the saved execution')
@@ -122,9 +128,12 @@ class Executor:
         self.resource_identity = ResourceIdentity('remote', self.job)
 
     def _transport(self, operation):
-        # A host-selected executable owns access credentials and honors the pinned UID.
-        command = [os.environ.get("AKA_REMOTE_TRANSPORT", "aka-kubectl-transport"),
-                   operation, "--pod", self.config["pod"]]
+        transport = self.config.get('transport')
+        if transport is None:
+            command = [os.environ.get('AKA_REMOTE_TRANSPORT', 'aka-kubectl-transport')]
+        else:
+            command = [sys.executable, '-m', 'aka.light.execution.' + transport]
+        command.extend([operation, '--pod', self.config['pod']])
         for name in ("context", "namespace", "container", "uid"):
             if name in self.config:
                 command.extend(["--" + name, self.config[name]])
