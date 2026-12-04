@@ -69,6 +69,9 @@ def session_id_from_stream(
     if agent_cli == "dsh":
         from .dsh import session_id_from_stream as dsh_session_id
         return dsh_session_id(stdout)
+    if agent_cli == "antigravity":
+        from .backends.antigravity import antigravity_conversation_id_from_stream
+        return antigravity_conversation_id_from_stream(stdout)
     if agent_cli == "pi":
         import json
         for line in stdout.splitlines():
@@ -225,7 +228,7 @@ class NativeSession:
         self._setup_errors = codex_setup_errors
         self._ledger_usable = codex_ledger_usable
         self._stdout_usage = codex_stdout_session_usage
-        self._session_id = "" if not reopen and runtime_id in {"codex", "dsh", "pi"} else session_id
+        self._session_id = "" if not reopen and runtime_id in {"codex", "dsh", "pi", "antigravity"} else session_id
         if runtime_id == "dsh":
             from .dsh import native_session_files
             try:

@@ -31,13 +31,18 @@ def token_usage_from_mapping(usage: object) -> TokenUsage:
     input_tokens = _counter(usage, "input_tokens", "inputTokens", "input")
     output_tokens = _counter(usage, "output_tokens", "outputTokens", "output")
     cache_read_tokens = _counter(
-        usage, "cache_read_input_tokens", "cacheReadInputTokens", "cacheRead"
+        usage,
+        "cache_read_input_tokens",
+        "cacheReadInputTokens",
+        "cacheRead",
+        "cache_read_tokens",
     )
     cache_write_tokens = _counter(
         usage,
         "cache_creation_input_tokens",
         "cacheCreationInputTokens",
         "cacheWrite",
+        "cache_write_tokens",
     )
     official_total = _counter(usage, "total_tokens", "totalTokens")
     components = (
